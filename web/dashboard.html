@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HealthShare - 心拍ダッシュボード</title>
+    <link rel="stylesheet" href="./src/dashboard.css">
+</head>
+
+<body>
+    <!-- ヘッダー -->
+    <header class="header">
+        <div class="header-content">
+            <a class="logo" href="index.html">
+                <span class="logo-icon">❤️</span>
+                <span class="logo-text">HealthShare</span>
+            </a>
+            <div class="header-actions">
+                <button id="notifyBtn" class="btn-secondary btn-sm" type="button" hidden>🔔 通知を有効にする</button>
+                <div class="user-menu">
+                    <span id="userName">ゲスト</span>
+                    <button id="logoutBtn" class="btn-secondary btn-sm" type="button">ログアウト</button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main class="main-content">
+        <!-- 未ログイン -->
+        <section id="authRequired" class="auth-required" style="display: none;">
+            <div class="auth-card">
+                <h2>🔐 ログインが必要です</h2>
+                <p>心拍ダッシュボードを表示するにはログインしてください。</p>
+                <a href="index.html" class="btn-primary">ログイン・登録ページへ</a>
+            </div>
+        </section>
+
+        <section id="dashboard" class="dashboard" style="display: none;">
+            <!-- 異常アラート -->
+            <div id="alertBanner" class="alert-banner" role="alert" hidden>
+                <span id="alertText"></span>
+                <button id="alertDismiss" class="btn-icon" type="button" aria-label="閉じる">✕</button>
+            </div>
+
+            <!-- 表示する人の切り替え -->
+            <div class="person-bar">
+                <label for="personSelect" class="info-label">表示中</label>
+                <select id="personSelect" class="select-control">
+                    <option value="">自分</option>
+                </select>
+                <span id="liveIndicator" class="live-indicator" title="リアルタイム更新中">● LIVE</span>
+            </div>
+
+            <!-- 現在の心拍数 -->
+            <div class="current-heart-rate-section">
+                <div class="heart-rate-card">
+                    <div class="heart-rate-display">
+                        <div class="heart-icon pulse">❤️</div>
+                        <div class="heart-rate-value">
+                            <span id="currentHeartRate">--</span>
+                            <span class="unit">bpm</span>
+                        </div>
+                    </div>
+                    <div class="heart-rate-info">
+                        <div class="info-item">
+                            <span class="info-label">状態</span>
+                            <span id="heartRateStatus" class="status-badge status-unknown">不明</span>
+                        </div>
+                        <div class="info-item">
+                            <span class="info-label">最終更新</span>
+                            <span id="lastUpdate">--:--:--</span>
+                        </div>
+                        <div id="staleWarning" class="stale-warning" hidden>
+                            ⏱ 30分以上データが届いていません。Apple Watch を装着しているか確認してください。
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 統計情報 -->
+            <div class="stats-section">
+                <div class="stats-grid">
+                    <div class="stat-card">
+                        <div class="stat-icon">📈</div>
+                        <div class="stat-content">
+                            <span class="stat-value" id="avgHeartRate">--</span>
+                            <span class="stat-label">平均心拍数</span>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon">⬆️</div>
+                        <div class="stat-content">
+                            <span class="stat-value" id="maxHeartRate">--</span>
+                            <span class="stat-label">最高心拍数</span>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon">⬇️</div>
+                        <div class="stat-content">
+                            <span class="stat-value" id="minHeartRate">--</span>
+                            <span class="stat-label">最低心拍数</span>
+                        </div>
+                    </div>
+                    <div class="stat-card">
+                        <div class="stat-icon">📊</div>
+                        <div class="stat-content">
+                            <span class="stat-value" id="dataCount">0</span>
+                            <span class="stat-label">データ数</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- グラフ -->
+            <div class="chart-section">
+                <div class="chart-header">
+                    <h3>📈 心拍数推移</h3>
+                    <div class="chart-controls">
+                        <select id="timeRange" class="select-control">
+                            <option value="1h">直近1時間</option>
+                            <option value="6h">直近6時間</option>
+                            <option value="24h" selected>直近24時間</option>
+                            <option value="7d">直近7日間</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="chart-container">
+                    <canvas id="heartRateChart"></canvas>
+                </div>
+            </div>
+
+            <!-- 履歴 -->
+            <div class="history-section">
+                <div class="history-header">
+                    <h3>📋 心拍数履歴（新しい順・最大50件）</h3>
+                    <div class="history-actions">
+                        <button id="testDataBtn" class="btn-secondary btn-sm" type="button" hidden>🧪 テストデータ追加</button>
+                        <button id="exportBtn" class="btn-secondary btn-sm" type="button">CSVエクスポート</button>
+                    </div>
+                </div>
+                <div class="history-table-wrapper">
+                    <table class="history-table">
+                        <thead>
+                            <tr>
+                                <th>日時</th>
+                                <th>心拍数</th>
+                                <th>状態</th>
+                            </tr>
+                        </thead>
+                        <tbody id="historyTableBody"></tbody>
+                    </table>
+                </div>
+                <div id="noDataMessage" class="no-data-message" style="display: none;">
+                    <p>この期間の心拍データがありません。</p>
+                    <p class="hint">iPhone アプリでログインし、Apple Watch を装着すると自動で送信されます。</p>
+                </div>
+            </div>
+
+            <!-- 家族共有 -->
+            <div class="share-section">
+                <h3>👨‍👩‍👧 家族共有</h3>
+                <div class="share-grid">
+                    <div class="share-card">
+                        <h4>自分の心拍を見せる</h4>
+                        <p class="hint">招待コードを発行して、見守ってほしい人に伝えてください（24時間有効）。</p>
+                        <button id="createInviteBtn" class="btn-primary btn-sm" type="button">招待コードを発行</button>
+                        <ul id="inviteList" class="share-list"></ul>
+                        <h5>見ている人</h5>
+                        <ul id="viewerList" class="share-list"></ul>
+                    </div>
+                    <div class="share-card">
+                        <h4>家族の心拍を見る</h4>
+                        <p class="hint">相手から受け取った招待コードを入力してください。</p>
+                        <form id="acceptInviteForm" class="invite-form">
+                            <input id="inviteCodeInput" class="select-control" type="text" maxlength="9"
+                                   placeholder="例: AB3D5F7H" autocomplete="off" autocapitalize="characters">
+                            <button class="btn-primary btn-sm" type="submit">追加</button>
+                        </form>
+                        <h5>見守っている人</h5>
+                        <ul id="watchingList" class="share-list"></ul>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <footer class="footer">
+        <p>&copy; 2026 HealthShare. 本サービスは医療機器ではありません。体調に異変を感じたら医療機関に相談してください。</p>
+    </footer>
+
+    <script type="module" src="./src/dashboard.js"></script>
+</body>
+</html>

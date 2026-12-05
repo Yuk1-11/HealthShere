@@ -1,53 +1,140 @@
 // HealthShare Firestore Security Rules
+// テスト: npm run test:rules（Firebase Emulator が必要）
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isUser(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // viewer が owner の心拍を見る許可（sharing/{viewer_owner}）を持っているか
+    function canView(ownerId) {
+      return signedIn() && exists(
+        /databases/$(database)/documents/sharing/$(request.auth.uid + "_" + ownerId)
+      );
+    }
+
     // --------------------------
-    // users コレクション
+    // users: プロフィール（本人のみ）
     // --------------------------
     match /users/{userId} {
-      // ユーザー本人だけ読み書き可能
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, delete: if isUser(userId);
+      allow create, update: if isUser(userId)
+        && request.resource.data.keys().hasOnly([
+             'name', 'email', 'bio', 'isEmailVerified', 'createdAt',
+             'lastLoginAt', 'updatedAt', 'profileImageUrl'])
+        && (!('name' in request.resource.data)
+            || (request.resource.data.name is string && request.resource.data.name.size() <= 50))
+        && (!('bio' in request.resource.data) || request.resource.data.bio == null
+            || (request.resource.data.bio is string && request.resource.data.bio.size() <= 200));
     }
 
     // --------------------------
-    // heartRates コレクション
+    // heartRates: 心拍データ
+    // 作成は本人のみ・値を検証。更新は不可（記録は改ざんさせない）。削除は本人のみ。
     // --------------------------
     match /heartRates/{docId} {
-      allow create: if request.auth != null && request.auth.uid == request.resource.data.userId;
-      
-      // 読み取りは本人または共有相手のみ
-      allow read: if request.auth != null && (
-        request.auth.uid == resource.data.userId ||
-        exists(/databases/$(database)/documents/sharing/$(request.auth.uid + "_" + resource.data.userId))
-      );
+      allow read: if signedIn()
+        && (resource.data.userId == request.auth.uid || canView(resource.data.userId));
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasAll(['userId', 'heartRate', 'timestamp'])
+        && request.resource.data.keys().hasOnly([
+             'userId', 'heartRate', 'timestamp', 'source', 'status', 'createdAt', 'deviceId'])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.heartRate is number
+        && request.resource.data.heartRate >= 20
+        && request.resource.data.heartRate <= 250
+        && request.resource.data.timestamp is timestamp
+        && request.resource.data.timestamp <= request.time + duration.value(5, 'm')
+        && (!('source' in request.resource.data)
+            || request.resource.data.source in ['apple_watch', 'apple_watch_live', 'healthkit', 'iphone', 'manual'])
+        && (!('status' in request.resource.data)
+            || request.resource.data.status in ['normal', 'warning', 'danger']);
+
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
     }
 
     // --------------------------
-    // sharing コレクション
+    // invites: 共有の招待コード（ドキュメントID = 8文字のコード）
+    // コードを知っている人は 1 件だけ取得できる（一覧はできない）
     // --------------------------
-    match /sharing/{docId} {
-      // 所有者または閲覧者のみ読み書き可能
-      allow read, write: if request.auth != null && (
-        request.auth.uid == resource.data.ownerId ||
-        request.auth.uid == resource.data.viewerId
-      );
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow list: if signedIn() && resource.data.ownerId == request.auth.uid;
+
+      allow create: if signedIn()
+        && code.matches('^[A-HJ-NP-Z2-9]{8}$')
+        && request.resource.data.keys().hasOnly(['ownerId', 'ownerName', 'createdAt', 'expiresAt'])
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.ownerName is string
+        && request.resource.data.ownerName.size() <= 254
+        && request.resource.data.expiresAt is timestamp
+        && request.resource.data.expiresAt > request.time
+        && request.resource.data.expiresAt <= request.time + duration.value(25, 'h');
+
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
     }
 
     // --------------------------
-    // devices コレクション
+    // sharing: 共有関係（ドキュメントID = viewerId_ownerId）
+    // 閲覧者が有効な招待コードを使ったときだけ作成できる
+    // --------------------------
+    match /sharing/{shareId} {
+      allow read, delete: if signedIn()
+        && (resource.data.ownerId == request.auth.uid || resource.data.viewerId == request.auth.uid);
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+             'ownerId', 'ownerName', 'viewerId', 'viewerName', 'inviteCode', 'createdAt'])
+        && request.resource.data.viewerId == request.auth.uid
+        && request.resource.data.ownerId != request.auth.uid
+        && shareId == request.auth.uid + "_" + request.resource.data.ownerId
+        && exists(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode))
+        && get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.ownerId
+             == request.resource.data.ownerId
+        && get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.expiresAt
+             > request.time;
+
+      allow update: if false;
+    }
+
+    // --------------------------
+    // devices: 登録デバイス
     // --------------------------
     match /devices/{deviceId} {
-      // 所有ユーザーのみ読み書き可能
-      allow read, write: if request.auth != null && request.auth.uid == resource.data.userId;
+      allow read, update, delete: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
     }
 
     // --------------------------
-    // その他のコレクション
+    // Cloud Functions が管理するコレクション（クライアントは本人分の閲覧のみ）
     // --------------------------
+    match /security/{userId} {
+      allow read: if isUser(userId);
+      allow write: if false;
+    }
+
+    match /security_logs/{logId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /transaction_signatures/{signatureId} {
+      allow read: if signedIn() && resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    // rate_limits / shareRequests / shareGroups などは Admin SDK からのみ
     match /{document=**} {
-      allow read, write: if false; // 不明なコレクションはアクセス不可
+      allow read, write: if false;
     }
   }
 }

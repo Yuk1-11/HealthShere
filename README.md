@@ -64,24 +64,28 @@ Webダッシュボードからリアルタイムで確認・共有できる健�
 
 ---
 
-## 🚀 Current Features
+## 🚀 Features
 
-### 🌐 Web
+### ⌚ Apple Watch / 📱 iPhone（`ios/`）
 
-* 🔐 Firebase Authenticationによるユーザー認証
-* 📊 Webダッシュボード
-* ⚡ Firebase / Firestoreとのデータ連携
-* 🧑‍💻 ユーザープロフィール管理
-* ☁️ Firebaseを利用したデータ保存
+* ❤️ ヘルスケア（HealthKit）から心拍数を読み取り、バックグラウンドでも自動送信
+* ⚡ Watch アプリの「ライブ計測」で数秒おきのリアルタイム送信（WatchConnectivity）
+* 🔐 Web と同じアカウントでログイン（Firebase Authentication）
+* 🔁 サンプル UUID をドキュメント ID にして二重登録を防止
+
+### 🌐 Web ダッシュボード（`web/`）
+
+* 📈 リアルタイム更新のグラフ・統計・履歴（1時間〜7日間）
+* 🚨 異常心拍（危険/注意）のバナー＋ブラウザ通知、30分以上データが途絶えたときの警告
+* 👨‍👩‍👧 招待コードによる家族共有（発行・参加・解除）と、表示する人の切り替え
+* 📄 CSV エクスポート
+* 🧑‍💻 アカウント登録・メール認証・プロフィール・パスワード変更・退会
 
 ### 🔒 Security
 
-* 🔐 Firebase Authentication
-* 🛡️ Firestore Security Rules
-* 📄 セキュリティ設計ドキュメント
-* 🔑 サーバー側バリデーション設計
-
-> Apple Watchからの心拍データ取得・送信機能は今後実装予定です。
+* 🛡️ Firestore Security Rules（値の検証、共有相手だけが読める、記録は改ざん不可）
+* 🧪 ルールのテスト（`tests/firestore.rules.test.js`）
+* 詳細: [Docs/data-model.md](Docs/data-model.md)
 
 ---
 
@@ -89,119 +93,103 @@ Webダッシュボードからリアルタイムで確認・共有できる健�
 
 ```text
 HealthShare/
-├── app.js
-├── index.html
-├── dashboard.html
-├── dashboard.js
-├── style.css
-├── firebase.js
-│
-├── two-factor.html
-├── two-factor.js
-├── security-advanced.js
-├── tls13-kerberos.js
-├── tls13-kerberos.test.js
-│
-├── firestore-design.md
-├── SECURITY_FEATURES.md
-├── SERVER_SIDE_VALIDATION.md
-├── README.md
-│
-├── package.json
-├── package-lock.json
-│
-├── functions/
-│   ├── firestore.indexes.json
-│   ├── firestore.rules
-│   └── index.js
-│
-├── HealthShare/
-│   └── HealthShare/
-│       ├── ContentView.swift
-│       └── HealthShareApp.swift
-│
-└── vite-project/
-    ├── index.html
-    ├── package.json
-    └── src/
+├── web/                    Web ダッシュボード（Vite）
+│   ├── index.html          ログイン・登録・プロフィール
+│   ├── dashboard.html      心拍ダッシュボード・家族共有
+│   ├── src/
+│   │   ├── heart-rate.js   判定・集計ロジック（テスト対象）
+│   │   ├── sharing.js      招待コード・共有
+│   │   ├── dashboard.js / app.js / firebase.js
+│   │   └── *.css
+│   └── experimental/       2FA・TLS/Kerberos 風認証の実験コード（本番ビルド対象外）
+├── ios/                    iPhone + Apple Watch アプリ（SwiftUI）→ ios/README.md
+├── functions/              Cloud Functions（任意）
+├── tests/                  Vitest（ロジック・Firestore ルール）
+├── Docs/                   設計ドキュメント
+├── firestore.rules         Firestore セキュリティルール
+├── firestore.indexes.json
+├── firebase.json
+└── vite.config.js
 ```
 
 ---
 
 ## 🛠 Tech Stack
 
-| 技術                          | 用途                      |
-| --------------------------- | ----------------------- |
-| **Swift / SwiftUI**         | iPhone / Apple Watchアプリ |
-| **HealthKit**               | 心拍データの取得                |
-| **Firebase Authentication** | ユーザー認証                  |
-| **Firestore**               | 心拍データ・ユーザーデータの保存        |
-| **Firebase**                | バックエンド・クラウド連携           |
-| **Vite**                    | Webフロントエンド開発・ビルド        |
-| **HTML / CSS / JavaScript** | Webダッシュボード              |
+| 技術 | 用途 |
+| --- | --- |
+| **Swift / SwiftUI** | iPhone / Apple Watch アプリ |
+| **HealthKit / WatchConnectivity** | 心拍の取得・Watch→iPhone 送信 |
+| **Firebase Authentication / Firestore** | 認証・データ保存・リアルタイム配信 |
+| **Vite / Chart.js** | Web ダッシュボード |
+| **Vitest / @firebase/rules-unit-testing** | テスト |
 
 ---
 
 ## ⚙️ Development Setup
 
-### 1. リポジトリを取得
+### 1. Web
 
 ```bash
-git clone https://github.com/Yuk1-11/HealthShare.git
-cd HealthShare
-```
-
-### 2. 依存パッケージをインストール
-
-```bash
+git clone https://github.com/Yuk1-11/HealthShere.git
+cd HealthShere
 npm install
+cp .env.example .env   # Firebase の Web アプリ設定を記入
+npm run dev            # http://localhost:5173/ → ログイン、/dashboard.html → ダッシュボード
 ```
 
-### 3. Firebase環境変数を設定
+開発サーバーではダッシュボードに「🧪 テストデータ追加」ボタンが出るので、Watch がなくても動作確認できます。
 
-プロジェクトルートに `.env` ファイルを作成し、Firebaseの設定を記述します。
-
-```env
-VITE_FIREBASE_API_KEY=...
-VITE_AUTH_DOMAIN=...
-VITE_PROJECT_ID=...
-VITE_STORAGE_BUCKET=...
-VITE_MESSAGING_SENDER_ID=...
-VITE_APP_ID=...
-```
-
-> ⚠️ `.env` などの環境変数ファイルはGitHubへ公開しないでください。
-
-### 4. Web開発サーバーを起動
-
-```bash
-npm run dev
-```
-
-### 5. Firebase CLIを使用する場合
+### 2. Firebase
 
 ```bash
 npm install -g firebase-tools
 firebase login
-firebase serve
+firebase use --add                 # 自分のプロジェクトを選択
+firebase deploy --only firestore   # ルールとインデックス
+npm run build && firebase deploy --only hosting   # Web を公開する場合
 ```
+
+Firebase コンソールで **Authentication → メール/パスワード** を有効にしてください。
+
+### 3. iPhone / Apple Watch
+
+[ios/README.md](ios/README.md) を参照（XcodeGen でプロジェクト生成 → `GoogleService-Info.plist` を配置 → 実機で実行）。
+
+### 4. テスト
+
+```bash
+npm test             # 心拍判定・集計・招待コードのテスト
+npm run test:rules   # Firestore ルールのテスト（Java と firebase-tools が必要）
+```
+
+---
+
+## 👨‍👩‍👧 家族共有の使い方
+
+1. 見守られる人がダッシュボードの「招待コードを発行」を押し、表示された 8 文字のコードを伝える
+2. 見守る人が自分のアカウントでダッシュボードを開き、「家族の心拍を見る」にコードを入力
+3. 見守る人の画面上部「表示中」で相手を選ぶと心拍が見られ、異常値はバナーと通知で届く
+
+共有の解除は、どちらの画面からでもできます。
 
 ---
 
 ## 📊 Roadmap
 
-今後、以下の機能の実装を予定しています。
+* [x] ⌚ Apple Watch から心拍データを取得
+* [x] 📱 iPhone と Apple Watch の連携（WatchConnectivity）
+* [x] ❤️ HealthKit との連携（バックグラウンド配信）
+* [x] ☁️ Firebase への心拍データ自動送信
+* [x] 📈 Web ダッシュボードのリアルタイムグラフ
+* [x] 🚨 心拍数の異常検知・通知（Web）
+* [x] 👨‍👩‍👧 家族共有機能
+* [x] 🔒 Firebase Security Rules の強化
+* [x] 🧪 単体テスト・ルールテスト
+* [ ] 📲 iPhone へのプッシュ通知（FCM + Cloud Functions）
+* [ ] 🧪 E2E テスト
 
-* [ ] ⌚ Apple Watchから心拍データを取得
-* [ ] 📱 iPhoneとApple Watchの連携
-* [ ] ❤️ HealthKitとの連携
-* [ ] 📡 WatchConnectivityによるデータ送信
-* [ ] ☁️ Firebaseへの心拍データ自動送信
-* [ ] 📈 Webダッシュボードのリアルタイムグラフ
-* [ ] 🚨 心拍数の異常検知・通知
-* [ ] 👨‍👩‍👧 家族共有機能
-* [ ] 🔒 Firebase Security Rulesの強化
-* [ ] 🧪 単体テスト・E2Eテストの追加
+> ⚠️ HealthShare は医療機器ではありません。異常値の判定は目安です。
 
 ---
 
