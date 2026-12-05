@@ -22,7 +22,7 @@ ios/
 │   ├── HealthShareApp.swift    起動・Firebase 初期化
 │   ├── AuthManager.swift       Firebase Authentication
 │   ├── HealthKitManager.swift  ヘルスケアから心拍を取得（バックグラウンド対応）
-│   ├── HeartRateUploader.swift Firestore への書き込み
+│   ├── HeartRateUploader.swift Firestore への書き込み（1時間バケット）
 │   ├── PhoneSessionManager.swift Watch からの受信
 │   ├── MonitorStore.swift      全体の状態管理
 │   └── Views.swift             画面
@@ -70,6 +70,9 @@ ios/
 
 ## 補足
 
-- 同じ心拍が二重に登録されないよう、Firestore のドキュメント ID にヘルスケアのサンプル UUID を使っています。
+- Firestore の無料枠に収めるため、心拍は 1 時間ごとに 1 ドキュメント（`heartRateBuckets/{uid}_{yyyyMMddHH}`）にまとめ、`arrayUnion` で追記します。同じ計測は同じ値になるので二重登録されません。
+- ヘルスケアからの送信は、正常値なら 5 分おきにまとめて 1 回。異常値が含まれていればすぐ送ります（「今すぐ同期」やアプリを開いたときも即送信）。
+- ライブ計測の書き込みは、正常値 60 秒に 1 回、異常値や状態が変わったときは 10 秒に 1 回までに間引きます（Watch → iPhone は 5 秒おき）。
+- 90 日より古いデータは 1 日 1 回自動で削除します。
 - ライブ計測はワークアウトとして保存せず破棄するので、フィットネスアプリの記録には残りません。
 - 閾値（40 / 50 / 100 / 150 bpm）は `Shared/HeartRateStatus.swift` と `web/src/heart-rate.js` で揃えています。

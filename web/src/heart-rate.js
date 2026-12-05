@@ -137,3 +137,61 @@ function cryptoRandom(n) {
 export function sharingDocId(viewerId, ownerId) {
   return `${viewerId}_${ownerId}`;
 }
+
+// ============================================
+// 1時間バケット（Firestore の無料枠に収めるため、1時間分の心拍を1ドキュメントにまとめる）
+// heartRateBuckets/{uid}_{yyyyMMddHH(UTC)} = { userId, hourStart, readings: [{t, bpm, src}], updatedAt }
+// iOS 側の HeartRateUploader.swift と同じ形式
+// ============================================
+
+export const BUCKET_COLLECTION = "heartRateBuckets";
+/** 1バケットに入れられる最大件数（ルールでも同じ上限を確認） */
+export const BUCKET_MAX_READINGS = 720;
+/** これより古いデータは削除する */
+export const RETENTION_DAYS = 90;
+
+/** UTC の時刻を yyyyMMddHH にする */
+export function hourKey(date) {
+  return date.toISOString().slice(0, 13).replace(/[-T]/g, "");
+}
+
+/** その時刻を含む1時間の開始（UTC） */
+export function hourStart(date) {
+  const d = new Date(date.getTime());
+  d.setUTCMinutes(0, 0, 0);
+  return d;
+}
+
+export function bucketId(userId, date) {
+  return `${userId}_${hourKey(date)}`;
+}
+
+/** バケットに入れる1件（arrayUnion で重複しないよう、同じ計測は同じ値になる） */
+export function toBucketReading(bpm, date, source) {
+  return { t: date.getTime(), bpm: Math.round(bpm), src: source };
+}
+
+/** 読み取りを1時間ごとにまとめる: Map<bucketId, {hourStart, readings[]}> */
+export function groupIntoBuckets(userId, readings) {
+  const buckets = new Map();
+  for (const r of readings) {
+    const id = bucketId(userId, r.at);
+    if (!buckets.has(id)) buckets.set(id, { hourStart: hourStart(r.at), readings: [] });
+    buckets.get(id).readings.push(toBucketReading(r.bpm, r.at, r.source));
+  }
+  return buckets;
+}
+
+/** バケットのドキュメント群を、normalizeReadings と同じ形の昇順配列にする */
+export function bucketsToReadings(docs) {
+  const out = [];
+  for (const d of docs) {
+    for (const r of d.readings || []) {
+      const t = Number(r?.t);
+      const bpm = Number(r?.bpm);
+      if (!Number.isFinite(t) || !Number.isFinite(bpm)) continue;
+      out.push({ id: `${d.id}-${t}`, bpm, at: new Date(t), source: r.src || "unknown" });
+    }
+  }
+  return out.sort((a, b) => a.at - b.at);
+}

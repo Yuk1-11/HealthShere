@@ -1,5 +1,7 @@
 # Database Design - HealthShare
 
+> ⚠️ 旧設計の資料です。現行のデータ構造は [data-model.md](data-model.md) を参照してください。
+
 ## 概要
 
 このドキュメントでは HealthShare の Firebase Firestore データベース設計をまとめます。  

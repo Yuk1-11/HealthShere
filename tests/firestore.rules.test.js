@@ -26,45 +26,58 @@ beforeEach(() => env.clearFirestore());
 
 const as = (uid) => env.authenticatedContext(uid).firestore();
 const anon = () => env.unauthenticatedContext().firestore();
-const reading = (userId, bpm = 72, extra = {}) => ({
-  userId, heartRate: bpm, timestamp: Timestamp.now(), source: "healthkit", ...extra
+const HOUR_START = Timestamp.fromMillis(Math.floor(Date.now() / HOUR) * HOUR);
+const KEY = new Date(HOUR_START.toMillis()).toISOString().slice(0, 13).replace(/[-T]/g, "");
+const r = (bpm = 72, t = Date.now()) => ({ t, bpm, src: "healthkit" });
+const bucket = (userId, readings = [r()], extra = {}) => ({
+  userId, hourStart: HOUR_START, readings, updatedAt: serverTimestamp(), ...extra
 });
 const seed = (fn) => env.withSecurityRulesDisabled((ctx) => fn(ctx.firestore()));
 
-describe("heartRates", () => {
-  it("本人は作成でき、他人の userId では作成できない", async () => {
-    await assertSucceeds(setDoc(doc(as("alice"), "heartRates/r1"), reading("alice")));
-    await assertFails(setDoc(doc(as("alice"), "heartRates/r2"), reading("bob")));
-    await assertFails(setDoc(doc(anon(), "heartRates/r3"), reading("alice")));
+describe("heartRateBuckets", () => {
+  const path = (uid) => `heartRateBuckets/${uid}_${KEY}`;
+
+  it("本人は自分の ID 形式のバケットを作成できる", async () => {
+    await assertSucceeds(setDoc(doc(as("alice"), path("alice")), bucket("alice")));
+    await assertFails(setDoc(doc(as("alice"), path("bob")), bucket("bob")));
+    await assertFails(setDoc(doc(as("alice"), path("bob")), bucket("alice")));
+    await assertFails(setDoc(doc(as("alice"), "heartRateBuckets/alice_today"), bucket("alice")));
+    await assertFails(setDoc(doc(anon(), path("alice")), bucket("alice")));
   });
 
-  it("不正な値は拒否する", async () => {
+  it("不正な形は拒否する", async () => {
     const db = as("alice");
-    await assertFails(setDoc(doc(db, "heartRates/a"), reading("alice", 500)));
-    await assertFails(setDoc(doc(db, "heartRates/b"), reading("alice", "72")));
-    await assertFails(setDoc(doc(db, "heartRates/c"), reading("alice", 72, { source: "hacker" })));
-    await assertFails(setDoc(doc(db, "heartRates/d"), reading("alice", 72, { extra: 1 })));
-    await assertFails(setDoc(doc(db, "heartRates/e"),
-      reading("alice", 72, { timestamp: Timestamp.fromMillis(Date.now() + HOUR) })));
+    await assertFails(setDoc(doc(db, path("alice")), bucket("alice", "not-a-list")));
+    await assertFails(setDoc(doc(db, path("alice")), bucket("alice", Array.from({ length: 721 }, (_, i) => r(70, i)))));
+    await assertFails(setDoc(doc(db, path("alice")), bucket("alice", [r()], { extra: 1 })));
+    await assertFails(setDoc(doc(db, path("alice")),
+      bucket("alice", [r()], { hourStart: Timestamp.fromMillis(Date.now() + 3 * HOUR) })));
   });
 
-  it("更新はできず、削除は本人のみ", async () => {
-    await seed((db) => setDoc(doc(db, "heartRates/r1"), reading("alice")));
-    await assertFails(updateDoc(doc(as("alice"), "heartRates/r1"), { heartRate: 80 }));
-    await assertFails(deleteDoc(doc(as("bob"), "heartRates/r1")));
-    await assertSucceeds(deleteDoc(doc(as("alice"), "heartRates/r1")));
+  it("追記はできるが、件数を減らす・時刻を変える・他人の更新はできない", async () => {
+    await seed((db) => setDoc(doc(db, path("alice")), bucket("alice", [r(70, 1), r(71, 2)])));
+    await assertSucceeds(updateDoc(doc(as("alice"), path("alice")), { readings: [r(70, 1), r(71, 2), r(72, 3)] }));
+    await assertFails(updateDoc(doc(as("alice"), path("alice")), { readings: [r(70, 1)] }));
+    await assertFails(updateDoc(doc(as("alice"), path("alice")), { hourStart: Timestamp.fromMillis(0) }));
+    await assertFails(updateDoc(doc(as("bob"), path("alice")), { readings: [] }));
+  });
+
+  it("削除は本人のみ", async () => {
+    await seed((db) => setDoc(doc(db, path("alice")), bucket("alice")));
+    await assertFails(deleteDoc(doc(as("bob"), path("alice"))));
+    await assertSucceeds(deleteDoc(doc(as("alice"), path("alice"))));
   });
 
   it("共有されていない人は読めず、共有されると読める（クエリも）", async () => {
-    await seed((db) => setDoc(doc(db, "heartRates/r1"), reading("alice")));
-    const q = (db) => query(collection(db, "heartRates"), where("userId", "==", "alice"));
+    await seed((db) => setDoc(doc(db, path("alice")), bucket("alice")));
+    const q = (db) => query(collection(db, "heartRateBuckets"), where("userId", "==", "alice"));
 
     await assertSucceeds(getDocs(q(as("alice"))));
-    await assertFails(getDoc(doc(as("bob"), "heartRates/r1")));
+    await assertFails(getDoc(doc(as("bob"), path("alice"))));
     await assertFails(getDocs(q(as("bob"))));
 
     await seed((db) => setDoc(doc(db, "sharing/bob_alice"), { ownerId: "alice", viewerId: "bob" }));
-    await assertSucceeds(getDoc(doc(as("bob"), "heartRates/r1")));
+    await assertSucceeds(getDoc(doc(as("bob"), path("alice"))));
     await assertSucceeds(getDocs(q(as("bob"))));
     await assertFails(getDocs(q(as("carol"))));
   });

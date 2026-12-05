@@ -35,29 +35,33 @@ service cloud.firestore {
     }
 
     // --------------------------
-    // heartRates: 心拍データ
-    // 作成は本人のみ・値を検証。更新は不可（記録は改ざんさせない）。削除は本人のみ。
+    // heartRateBuckets: 1時間分の心拍をまとめたドキュメント
+    // ID = {userId}_{yyyyMMddHH(UTC)}。readings は追記のみ（減らせない）・最大720件。
+    // 1件ずつ保存するより書き込み・読み取りの回数が大幅に減り、無料枠に収まる。
     // --------------------------
-    match /heartRates/{docId} {
+    function validBucket(bucketId) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['userId', 'hourStart', 'readings'])
+        && d.keys().hasOnly(['userId', 'hourStart', 'readings', 'updatedAt'])
+        && d.userId == request.auth.uid
+        && bucketId.matches(request.auth.uid + '_[0-9]{10}')
+        && d.hourStart is timestamp
+        && d.hourStart <= request.time + duration.value(1, 'h')
+        && d.readings is list
+        && d.readings.size() <= 720;
+    }
+
+    match /heartRateBuckets/{bucketId} {
       allow read: if signedIn()
         && (resource.data.userId == request.auth.uid || canView(resource.data.userId));
 
-      allow create: if signedIn()
-        && request.resource.data.keys().hasAll(['userId', 'heartRate', 'timestamp'])
-        && request.resource.data.keys().hasOnly([
-             'userId', 'heartRate', 'timestamp', 'source', 'status', 'createdAt', 'deviceId'])
-        && request.resource.data.userId == request.auth.uid
-        && request.resource.data.heartRate is number
-        && request.resource.data.heartRate >= 20
-        && request.resource.data.heartRate <= 250
-        && request.resource.data.timestamp is timestamp
-        && request.resource.data.timestamp <= request.time + duration.value(5, 'm')
-        && (!('source' in request.resource.data)
-            || request.resource.data.source in ['apple_watch', 'apple_watch_live', 'healthkit', 'iphone', 'manual'])
-        && (!('status' in request.resource.data)
-            || request.resource.data.status in ['normal', 'warning', 'danger']);
+      allow create: if signedIn() && validBucket(bucketId);
 
-      allow update: if false;
+      allow update: if signedIn() && validBucket(bucketId)
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.hourStart == resource.data.hourStart
+        && request.resource.data.readings.size() >= resource.data.readings.size();
+
       allow delete: if signedIn() && resource.data.userId == request.auth.uid;
     }
 

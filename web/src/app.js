@@ -15,7 +15,13 @@ import {
   doc,
   setDoc,
   getDoc,
-  deleteDoc
+  deleteDoc,
+  getDocs,
+  collection,
+  query,
+  where,
+  limit,
+  writeBatch
 } from "firebase/firestore";
 
 // ============================================
@@ -617,6 +623,26 @@ async function handleChangePassword() {
   }
 }
 
+/** 条件に合うドキュメントを 400 件ずつ削除する */
+async function deleteWhere(collectionName, field, value) {
+  for (;;) {
+    const snap = await getDocs(query(collection(db, collectionName), where(field, "==", value), limit(400)));
+    if (snap.empty) return;
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    if (snap.size < 400) return;
+  }
+}
+
+async function deleteAllMyData(uid) {
+  await deleteWhere("heartRateBuckets", "userId", uid);
+  await deleteWhere("sharing", "ownerId", uid);
+  await deleteWhere("sharing", "viewerId", uid);
+  await deleteWhere("invites", "ownerId", uid);
+  await deleteDoc(doc(db, "users", uid)).catch(() => {});
+}
+
 async function handleDeleteAccount() {
   const user = auth.currentUser;
   if (!user) return;
@@ -637,8 +663,8 @@ async function handleDeleteAccount() {
     }
 
     await reauthenticateWithCredential(user, EmailAuthProvider.credential(email, password));
-    // 認証情報を消す前に Firestore 上のプロフィールを削除（心拍データは Cloud Functions で削除）
-    await deleteDoc(doc(db, "users", user.uid)).catch(() => {});
+    // 認証情報を消す前に、自分のデータ（心拍・共有・招待・プロフィール）を削除する
+    await deleteAllMyData(user.uid);
     await deleteUser(user);
 
     showToast("アカウントが削除されました。", 'success');

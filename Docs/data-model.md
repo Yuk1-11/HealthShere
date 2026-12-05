@@ -1,23 +1,26 @@
 # データモデル（現行）
 
-> `firestore-design.md` の `shareRequests` / `shareGroups` は旧設計です。共有は下記の
+> `firestore-design.md` の内容（`heartRates`・`shareRequests` / `shareGroups` など）は旧設計です。共有は下記の
 > `invites` + `sharing`（招待コード方式）で実装しています。ルールは `firestore.rules` が正です。
 
-## heartRates/{id}
+## heartRateBuckets/{userId}_{yyyyMMddHH}
+
+1 時間分（UTC）の心拍を 1 ドキュメントにまとめます。1 件ずつ保存するより書き込み・読み取りの回数が
+大幅に減り、Firebase の無料プラン（Spark）の枠に収まります。
 
 | フィールド | 型 | 説明 |
 |---|---|---|
 | userId | string | 心拍の持ち主の UID |
-| heartRate | number | bpm（20〜250） |
-| timestamp | timestamp | 計測時刻 |
-| source | string | `healthkit` / `apple_watch_live` / `apple_watch` / `iphone` / `manual` |
-| status | string | `normal` / `warning` / `danger` |
-| createdAt | timestamp | サーバー時刻 |
+| hourStart | timestamp | その 1 時間の開始時刻（UTC） |
+| readings | array | `{ t: ミリ秒, bpm: number, src: string }` の配列（最大 720 件） |
+| updatedAt | timestamp | サーバー時刻 |
 
-- ドキュメント ID: ヘルスケアのサンプル UUID（ライブ計測は `live-<UUID>`）。二重登録を防ぐため。
-- 作成は本人のみ、更新は禁止、削除は本人のみ。
+- `src`: `healthkit` / `apple_watch_live` / `manual`
+- 追記は `arrayUnion` で行う。同じ計測は同じ値になるので二重登録されない。
+- 作成・追記は本人のみ（件数を減らす更新・hourStart の変更は不可）。削除は本人のみ。
 - 読み取りは本人と、`sharing/{閲覧者UID}_{本人UID}` がある閲覧者。
-- 複合インデックス: `userId ASC, timestamp DESC`（`firestore.indexes.json`）
+- 90 日より古いバケットは、iPhone アプリと Web ダッシュボードが 1 日 1 回削除する。
+- 複合インデックス: `userId ASC, hourStart DESC`（`firestore.indexes.json`）
 
 ## invites/{code}
 

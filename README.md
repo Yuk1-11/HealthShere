@@ -71,7 +71,7 @@ Webダッシュボードからリアルタイムで確認・共有できる健�
 * ❤️ ヘルスケア（HealthKit）から心拍数を読み取り、バックグラウンドでも自動送信
 * ⚡ Watch アプリの「ライブ計測」で数秒おきのリアルタイム送信（WatchConnectivity）
 * 🔐 Web と同じアカウントでログイン（Firebase Authentication）
-* 🔁 サンプル UUID をドキュメント ID にして二重登録を防止
+* 💰 1時間ごとにまとめて送信し、Firebase の無料枠に収まるように設計（下記「無料で運用する」）
 
 ### 🌐 Web ダッシュボード（`web/`）
 
@@ -103,7 +103,6 @@ HealthShare/
 │   │   └── *.css
 │   └── experimental/       2FA・TLS/Kerberos 風認証の実験コード（本番ビルド対象外）
 ├── ios/                    iPhone + Apple Watch アプリ（SwiftUI）→ ios/README.md
-├── functions/              Cloud Functions（任意）
 ├── tests/                  Vitest（ロジック・Firestore ルール）
 ├── Docs/                   設計ドキュメント
 ├── firestore.rules         Firestore セキュリティルール
@@ -150,6 +149,8 @@ firebase deploy --only firestore   # ルールとインデックス
 npm run build && firebase deploy --only hosting   # Web を公開する場合
 ```
 
+Firebase コンソールでプランが **Spark（無料）** になっていることを確認してください。
+
 Firebase コンソールで **Authentication → メール/パスワード** を有効にしてください。
 
 ### 3. iPhone / Apple Watch
@@ -162,6 +163,24 @@ Firebase コンソールで **Authentication → メール/パスワード** を
 npm test             # 心拍判定・集計・招待コードのテスト
 npm run test:rules   # Firestore ルールのテスト（Java と firebase-tools が必要）
 ```
+
+---
+
+## 💰 無料で運用する
+
+Firebase の **Spark プラン**（支払い方法の登録不要）だけで動くように作っています。
+Spark では無料枠を超えても課金されず、その日・その月はサービスが止まるだけです。
+
+| 工夫 | 効果 |
+| --- | --- |
+| Cloud Functions を使わない | 有料の Blaze プランが不要 |
+| 心拍を 1 時間ごとに 1 ドキュメントにまとめる | 24時間分の表示が 25 回程度の読み取りで済む |
+| iPhone からの送信を 5 分おきにまとめる（異常値は即送信） | 書き込みは 1 人 1 日 約 300 回 |
+| ライブ計測は正常値 60 秒・異常値 10 秒に 1 回まで | 計測し続けても 1 人 1 日 約 1,500 回 |
+| 90 日より古いデータを自動削除 | 保存容量 1GiB の枠を超えない |
+
+目安として、Firestore の無料枠（書き込み 2 万回/日・読み取り 5 万回/日）で、
+普段使い（ライブ計測なし）なら数十人規模まで収まります。
 
 ---
 
@@ -186,7 +205,8 @@ npm run test:rules   # Firestore ルールのテスト（Java と firebase-tools
 * [x] 👨‍👩‍👧 家族共有機能
 * [x] 🔒 Firebase Security Rules の強化
 * [x] 🧪 単体テスト・ルールテスト
-* [ ] 📲 iPhone へのプッシュ通知（FCM + Cloud Functions）
+* [x] 💰 Firebase 無料プランに収まる設計
+* [ ] 📲 iPhone へのプッシュ通知
 * [ ] 🧪 E2E テスト
 
 > ⚠️ HealthShare は医療機器ではありません。異常値の判定は目安です。

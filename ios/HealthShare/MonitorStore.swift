@@ -10,6 +10,7 @@ final class MonitorStore: ObservableObject {
     private let health = HealthKitManager()
     private let uploader = HeartRateUploader()
     private let phoneSession = PhoneSessionManager()
+    private let sendPolicy = BatchSendPolicy()
 
     @Published private(set) var latestBPM: Int?
     @Published private(set) var latestDate: Date?
@@ -53,6 +54,7 @@ final class MonitorStore: ObservableObject {
             guard let self else { return }
             self.phoneSession.updateSignInState(signedIn: user != nil, userName: self.auth.displayName)
             self.restartObserving()
+            self.cleanupIfNeeded()
         }
         auth.start()
 
@@ -60,6 +62,7 @@ final class MonitorStore: ObservableObject {
         phoneSession.activate()
 
         restartObserving()
+        cleanupIfNeeded()
     }
 
     func requestHealthAuthorization() async {
@@ -77,10 +80,11 @@ final class MonitorStore: ObservableObject {
         }
     }
 
-    /// 前回以降の HealthKit サンプルを今すぐ送る
+    /// 前回以降の HealthKit サンプルを今すぐ送る（5分のまとめ待ちをしない）
     func syncNow() {
         guard let uid = auth.user?.uid, isSharingEnabled, healthAuthorizationRequested else { return }
-        health.fetchNewSamples(userId: uid) { [weak self] readings in
+        let policy = sendPolicy
+        health.fetchNewSamples(userId: uid, shouldSend: { _ in policy.markSent(); return true }) { [weak self] readings in
             Task { @MainActor in self?.handleReadings(readings, userId: uid) }
         }
     }
@@ -102,7 +106,8 @@ final class MonitorStore: ObservableObject {
             health.stopObserving()
             return
         }
-        health.startObserving(userId: uid) { [weak self] readings in
+        let policy = sendPolicy
+        health.startObserving(userId: uid, shouldSend: { policy.shouldSend($0) }) { [weak self] readings in
             Task { @MainActor in self?.handleReadings(readings, userId: uid) }
         }
     }
@@ -137,6 +142,16 @@ final class MonitorStore: ObservableObject {
         }
     }
 
+    /// 1日1回、保存期間を過ぎたデータを削除する
+    private func cleanupIfNeeded() {
+        guard let uid = auth.user?.uid else { return }
+        let key = "lastCleanup.\(uid)"
+        let last = UserDefaults.standard.object(forKey: key) as? Date ?? .distantPast
+        guard Date().timeIntervalSince(last) > 24 * 3600 else { return }
+        UserDefaults.standard.set(Date(), forKey: key)
+        uploader.deleteOldBuckets(userId: uid)
+    }
+
     private func didUpload(count: Int, error: Error?) {
         if let error {
             errorMessage = "送信に失敗しました: \(error.localizedDescription)"
@@ -145,5 +160,26 @@ final class MonitorStore: ObservableObject {
             lastUploadDate = Date()
             errorMessage = nil
         }
+    }
+}
+
+/// HealthKit のサンプルを送るタイミングを決める。
+/// 正常値だけなら前回の送信から 5 分たつまで待ち（まとめて 1 回で書き込む）、
+/// 異常値が含まれていればすぐに送る。HealthKit のキューから呼ばれるのでロックで守る。
+final class BatchSendPolicy: @unchecked Sendable {
+    var interval: TimeInterval = 5 * 60
+    private var lastSent: Date = .distantPast
+    private let lock = NSLock()
+
+    func shouldSend(_ readings: [HealthKitManager.Reading]) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let abnormal = readings.contains { HeartRateStatus(bpm: $0.bpm).isAbnormal }
+        guard abnormal || Date().timeIntervalSince(lastSent) >= interval else { return false }
+        lastSent = Date()
+        return true
+    }
+
+    func markSent() {
+        lock.lock(); lastSent = Date(); lock.unlock()
     }
 }

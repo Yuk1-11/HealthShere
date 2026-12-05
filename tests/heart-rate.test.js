@@ -115,3 +115,45 @@ describe("招待コード", () => {
     expect(sharingDocId("viewer", "owner")).toBe("viewer_owner");
   });
 });
+
+import {
+  hourKey, hourStart, bucketId, groupIntoBuckets, bucketsToReadings, toBucketReading
+} from "../web/src/heart-rate.js";
+
+describe("1時間バケット", () => {
+  const d = new Date("2026-12-05T10:42:13.500Z");
+
+  it("UTC の時でキーを作る", () => {
+    expect(hourKey(d)).toBe("2026120510");
+    expect(hourStart(d).toISOString()).toBe("2026-12-05T10:00:00.000Z");
+    expect(bucketId("uid1", d)).toBe("uid1_2026120510");
+  });
+
+  it("読み取りを時間ごとにまとめる", () => {
+    const buckets = groupIntoBuckets("u", [
+      { at: new Date("2026-12-05T10:01:00Z"), bpm: 70.4, source: "healthkit" },
+      { at: new Date("2026-12-05T10:59:59Z"), bpm: 72, source: "healthkit" },
+      { at: new Date("2026-12-05T11:00:00Z"), bpm: 80, source: "apple_watch_live" }
+    ]);
+    expect([...buckets.keys()]).toEqual(["u_2026120510", "u_2026120511"]);
+    expect(buckets.get("u_2026120510").readings).toEqual([
+      { t: Date.parse("2026-12-05T10:01:00Z"), bpm: 70, src: "healthkit" },
+      { t: Date.parse("2026-12-05T10:59:59Z"), bpm: 72, src: "healthkit" }
+    ]);
+  });
+
+  it("同じ計測は同じ値になる（arrayUnion で重複しない）", () => {
+    expect(toBucketReading(70, d, "healthkit")).toEqual(toBucketReading(70, new Date(d), "healthkit"));
+  });
+
+  it("バケットを平らな昇順の読み取りに戻し、壊れた要素は捨てる", () => {
+    const out = bucketsToReadings([
+      { id: "u_2026120511", readings: [{ t: 3000, bpm: 90, src: "apple_watch_live" }] },
+      { id: "u_2026120510", readings: [{ t: 2000, bpm: 80 }, { t: 1000, bpm: 70, src: "healthkit" }, { bpm: 1 }, null] },
+      { id: "empty" }
+    ]);
+    expect(out.map((r) => r.bpm)).toEqual([70, 80, 90]);
+    expect(out[0]).toMatchObject({ id: "u_2026120510-1000", source: "healthkit" });
+    expect(out[1].source).toBe("unknown");
+  });
+});

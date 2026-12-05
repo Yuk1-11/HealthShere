@@ -12,6 +12,8 @@ import {
   onSnapshot,
   writeBatch,
   doc,
+  getDocs,
+  arrayUnion,
   Timestamp,
   serverTimestamp
 } from "firebase/firestore";
@@ -20,7 +22,11 @@ import {
   TIME_RANGES,
   HEART_RATE_THRESHOLDS,
   getHeartRateStatus,
-  normalizeReadings,
+  bucketsToReadings,
+  groupIntoBuckets,
+  hourStart,
+  BUCKET_COLLECTION,
+  RETENTION_DAYS,
   filterByRange,
   computeStats,
   isStale,
@@ -39,7 +45,8 @@ import {
 
 /** 起動直後に古い異常値で通知しないよう、この時間より新しい値だけ通知する */
 const ALERT_FRESHNESS_MS = 10 * 60 * 1000;
-const MAX_READINGS = 3000;
+/** 7日間 = 168 バケット。1回の表示で読むドキュメント数の上限 */
+const MAX_BUCKETS = 200;
 const HISTORY_ROWS = 50;
 
 // ============================================
@@ -113,6 +120,7 @@ onAuthStateChanged(auth, (user) => {
   selectPerson(user.uid);
   watchForAlerts(user.uid);
   setupSharing(user);
+  deleteOldBuckets(user.uid);
 });
 
 function teardown() {
@@ -141,20 +149,21 @@ function subscribeReadings() {
   state.readings = [];
   render();
 
+  // 1時間ごとのバケットを読むので、24時間表示なら最大 25 ドキュメントの読み取りで済む
   const range = TIME_RANGES[el.timeRange.value] || TIME_RANGES["24h"];
-  const since = Timestamp.fromMillis(Date.now() - range.hours * 3600 * 1000);
+  const since = hourStart(new Date(Date.now() - range.hours * 3600 * 1000));
   const q = query(
-    collection(db, "heartRates"),
+    collection(db, BUCKET_COLLECTION),
     where("userId", "==", state.targetUid),
-    where("timestamp", ">=", since),
-    orderBy("timestamp", "desc"),
-    limit(MAX_READINGS)
+    where("hourStart", ">=", Timestamp.fromDate(since)),
+    orderBy("hourStart", "desc"),
+    limit(MAX_BUCKETS)
   );
 
   state.unsubReadings = onSnapshot(
     q,
     (snap) => {
-      state.readings = normalizeReadings(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      state.readings = bucketsToReadings(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
       el.liveIndicator.classList.remove("offline");
       render();
     },
@@ -298,16 +307,18 @@ function statusColor(key) {
 // ============================================
 function watchForAlerts(uid) {
   if (state.alertWatchers.has(uid)) return;
+  // 最新の1バケットだけを監視（更新のたびに1回の読み取り）
   const q = query(
-    collection(db, "heartRates"),
+    collection(db, BUCKET_COLLECTION),
     where("userId", "==", uid),
-    orderBy("timestamp", "desc"),
+    orderBy("hourStart", "desc"),
     limit(1)
   );
   const unsub = onSnapshot(
     q,
     (snap) => {
-      const [latest] = normalizeReadings(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      const readings = bucketsToReadings(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      const latest = readings[readings.length - 1];
       if (!latest || Date.now() - latest.at.getTime() > ALERT_FRESHNESS_MS) return;
       const status = shouldAlert(latest, state.lastAlerted.get(uid));
       if (!status) return;
@@ -482,20 +493,61 @@ function handleExport() {
 
 /** 開発用: 直近 4 時間分のダミーデータ（5分間隔）を投入する */
 async function addTestData(count = 48) {
-  const batch = writeBatch(db);
   const now = Date.now();
-  for (let i = 0; i < count; i++) {
-    const bpm = Math.round(65 + 12 * Math.sin(i / 6) + Math.random() * 8);
-    batch.set(doc(collection(db, "heartRates")), {
-      userId: state.user.uid,
-      heartRate: bpm,
-      timestamp: Timestamp.fromMillis(now - i * 5 * 60 * 1000),
-      source: "manual",
-      status: getHeartRateStatus(bpm).key,
-      createdAt: serverTimestamp()
-    });
+  const readings = Array.from({ length: count }, (_, i) => ({
+    at: new Date(now - i * 5 * 60 * 1000),
+    bpm: Math.round(65 + 12 * Math.sin(i / 6) + Math.random() * 8),
+    source: "manual"
+  }));
+  await writeBuckets(state.user.uid, readings);
+}
+
+/** 読み取りを1時間ごとにまとめて書き込む（バケット1つにつき1回の書き込み） */
+async function writeBuckets(userId, readings) {
+  const batch = writeBatch(db);
+  for (const [id, bucket] of groupIntoBuckets(userId, readings)) {
+    batch.set(
+      doc(db, BUCKET_COLLECTION, id),
+      {
+        userId,
+        hourStart: Timestamp.fromDate(bucket.hourStart),
+        readings: arrayUnion(...bucket.readings),
+        updatedAt: serverTimestamp()
+      },
+      { merge: true }
+    );
   }
   await batch.commit();
+}
+
+/** 保存期間（90日）を過ぎた自分のバケットを削除して、無料枠の容量 1GiB を超えないようにする */
+async function deleteOldBuckets(userId) {
+  const key = `healthshare.cleanup.${userId}`;
+  try {
+    const last = Number(localStorage.getItem(key) || 0);
+    if (Date.now() - last < 24 * 3600 * 1000) return; // 1日1回まで
+    localStorage.setItem(key, String(Date.now()));
+  } catch {
+    // localStorage が使えない環境でもそのまま実行する
+  }
+  const cutoff = Timestamp.fromMillis(Date.now() - RETENTION_DAYS * 24 * 3600 * 1000);
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, BUCKET_COLLECTION),
+        where("userId", "==", userId),
+        where("hourStart", "<", cutoff),
+        orderBy("hourStart", "desc"),
+        limit(400)
+      )
+    );
+    if (snap.empty) return;
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  } catch (error) {
+    console.warn("古いデータの削除に失敗しました:", error);
+  }
 }
 
 // ============================================

@@ -6,12 +6,11 @@ import HealthKit
 /// Apple Watch は普段から数分おきに心拍を計測しており、それが iPhone の
 /// ヘルスケアに同期される。ここでは HKObserverQuery + HKAnchoredObjectQuery で
 /// 「前回以降に増えたサンプル」だけを取り出し、バックグラウンドでも受け取れるようにする。
+///
+/// 書き込み回数を減らすため、取り出したサンプルを送らない（まとめて後で送る）と判断した場合は
+/// アンカーを進めない。次回の取得で同じサンプルがもう一度含まれる。
 final class HealthKitManager {
-    struct Reading {
-        let id: String
-        let bpm: Int
-        let date: Date
-    }
+    typealias Reading = HeartRateUploader.Reading
 
     static var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
 
@@ -34,8 +33,10 @@ final class HealthKitManager {
         try await store.requestAuthorization(toShare: [], read: [heartRateType])
     }
 
-    /// 新しいサンプルが届くたびに handler を呼ぶ。handler の中でアップロードを開始すること。
-    func startObserving(userId: String, handler: @escaping ([Reading]) -> Void) {
+    /// 新しいサンプルが届くたびに shouldSend で送るか判断し、送るなら handler を呼ぶ。
+    func startObserving(userId: String,
+                        shouldSend: @escaping ([Reading]) -> Bool,
+                        handler: @escaping ([Reading]) -> Void) {
         stopObserving()
 
         let query = HKObserverQuery(sampleType: heartRateType, predicate: nil) { [weak self] _, completion, error in
@@ -43,7 +44,7 @@ final class HealthKitManager {
                 completion()
                 return
             }
-            self.fetchNewSamples(userId: userId) { readings in
+            self.fetchNewSamples(userId: userId, shouldSend: shouldSend) { readings in
                 if !readings.isEmpty { handler(readings) }
                 completion()
             }
@@ -61,8 +62,10 @@ final class HealthKitManager {
         store.disableBackgroundDelivery(for: heartRateType) { _, _ in }
     }
 
-    /// 前回のアンカー以降のサンプルを取得する
-    func fetchNewSamples(userId: String, completion: @escaping ([Reading]) -> Void) {
+    /// 前回のアンカー以降のサンプルを取得する。shouldSend が false ならアンカーを進めず空を返す
+    func fetchNewSamples(userId: String,
+                         shouldSend: @escaping ([Reading]) -> Bool = { _ in true },
+                         completion: @escaping ([Reading]) -> Void) {
         queue.async { [self] in
             guard !isFetching else {
                 completion([])
@@ -91,14 +94,17 @@ final class HealthKitManager {
                         .filter { !$0.sourceRevision.source.bundleIdentifier.hasPrefix(self.excludedBundlePrefix) }
                         .map { sample in
                             Reading(
-                                id: sample.uuid.uuidString,
                                 bpm: Int(sample.quantity.doubleValue(for: self.bpmUnit).rounded()),
-                                date: sample.endDate
+                                date: sample.endDate,
+                                source: .healthkit
                             )
                         }
-                    // Firestore は送信をローカルにキューするので、ここでアンカーを進めてよい
-                    if let newAnchor { self.saveAnchor(newAnchor, userId: userId) }
-                    completion(readings)
+                    let send = !readings.isEmpty && shouldSend(readings)
+                    // Firestore は送信をローカルにキューするので、送ると決めた時点でアンカーを進めてよい
+                    if let newAnchor, send || readings.isEmpty {
+                        self.saveAnchor(newAnchor, userId: userId)
+                    }
+                    completion(send ? readings : [])
                 }
             }
             store.execute(query)

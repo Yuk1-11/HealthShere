@@ -1,5 +1,7 @@
 # API Specification - HealthShare
 
+> ⚠️ 旧設計の資料です。現行のデータ構造は [data-model.md](data-model.md) を参照してください。
+
 このドキュメントは HealthShare のデータ送受信ルールをまとめたものです。  
 Firebase SDK を使った操作を **API 呼び出しとして表現**しています。
 
