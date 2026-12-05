@@ -1,12 +1,18 @@
 node_modules/
+dist/
 .DS_Store
-meta.env
 .env
-*.xcworkspace
-*.xcuserdata
-*.xcuserdatad
-*.xcconfig
-*.swiftpm
-build/
-DerivedData/
+.env.*
+!.env.example
 *.log
+.firebase/
+
+# Xcode
+ios/*.xcodeproj/
+*.xcworkspace
+xcuserdata/
+*.xcuserdatad
+DerivedData/
+build/
+.swiftpm/
+ios/**/GoogleService-Info.plist

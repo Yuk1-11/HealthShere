@@ -1,24 +1,21 @@
 # TODO
 
-このリポジトリの現在の実装に基づく優先タスクです。
+## 完了
 
-## 高優先度
+- [x] Apple Watch → iPhone → Firestore への心拍送信（ヘルスケア常時同期 + ライブ計測）
+- [x] Web ダッシュボードのリアルタイム表示・時間範囲切り替え
+- [x] 異常心拍のアラート（バナー・ブラウザ通知）とデータ途絶の警告
+- [x] 家族共有（招待コード）
+- [x] Firestore セキュリティルールの統合・強化とテスト
+- [x] ログイン・パスワード変更・退会の不具合修正
+- [x] 不要フォルダ（vite-project / Dashboard / MarketingSite / 壊れたサブモジュール）の整理
 
-- [ ] Apple WatchからiPhone経由で心拍データを取得し、Firebaseに送信する機能を実装する
-- [ ] Webダッシュボードの既存Firebase接続を利用し、リアルタイムに心拍データを表示する
-- [ ] `functions/firestore.rules` を確認し、Firestoreセキュリティルールを強化する
-- [ ] Firebase Authenticationのユーザー登録・ログインフローを安定化する
+## 次にやること
 
-## 中優先度
-
-- [ ] `dashboard.html` / `dashboard.js` のグラフ表示を改善し、時間範囲切り替えをスムーズにする
-- [ ] 異常心拍値（低すぎる/高すぎる）を判定し、アラート表示を追加する
-- [ ] SwiftUIアプリのUIを心拍管理画面に拡張する
-- [ ] iPhoneアプリとHealthKit / WatchConnectivity連携の設計を作成する
-
-## 低優先度
-
-- [ ] `vite-project` の開発環境を本プロジェクトのドキュメントに統合する
-- [ ] `SECURITY_FEATURES.md` / `SERVER_SIDE_VALIDATION.md` の内容をREADMEに要約して反映する
-- [ ] GitHub IssueテンプレートやPull Requestテンプレートを追加する
-- [ ] 単体テストおよびE2Eテストを追加する
+- [ ] 実機（iPhone + Apple Watch）でビルド・動作確認し、必要なら project.yml を調整
+- [ ] `npm run test:rules` をローカルで実行して Firestore ルールを確認
+- [ ] Cloud Functions を新しい共有方式（invites / sharing）に合わせて整理し、退会時に sharing・invites・heartRates を削除
+- [ ] 異常値を見守る人の iPhone にプッシュ通知（FCM）
+- [ ] 古い心拍データの自動削除（例: 90 日）
+- [ ] E2E テスト（Playwright + Firebase Emulator）
+- [ ] Issue / Pull Request テンプレート
