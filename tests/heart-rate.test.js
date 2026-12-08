@@ -10,6 +10,10 @@ import {
   generateInviteCode,
   normalizeInviteCode,
   isValidInviteCode,
+  formatRelativeTime,
+  retryDelayMs,
+  isPermanentError,
+  formatInviteCodeInput,
   sharingDocId,
   RETENTION_DAYS,
   retentionCutoff,
@@ -131,5 +135,58 @@ describe("データ保存期間", () => {
     expect(shouldRunDaily(null, now)).toBe(true);
     expect(shouldRunDaily(now - 60 * 60 * 1000, now)).toBe(false);
     expect(shouldRunDaily(now - 25 * 60 * 60 * 1000, now)).toBe(true);
+  });
+});
+
+describe("formatRelativeTime", () => {
+  const now = new Date("2026-12-08T12:00:00Z");
+  const ago = (ms) => new Date(now.getTime() - ms);
+  it("経過時間に応じて表記を変える", () => {
+    expect(formatRelativeTime(ago(10 * 1000), now)).toBe("たった今");
+    expect(formatRelativeTime(ago(5 * 60 * 1000), now)).toBe("5分前");
+    expect(formatRelativeTime(ago(3 * 3600 * 1000), now)).toBe("3時間前");
+    expect(formatRelativeTime(ago(2 * 86400 * 1000), now)).toBe("2日前");
+  });
+  it("未来の時刻や値なしでも壊れない", () => {
+    expect(formatRelativeTime(new Date(now.getTime() + 5000), now)).toBe("たった今");
+    expect(formatRelativeTime(null, now)).toBe("--");
+  });
+});
+
+describe("retryDelayMs", () => {
+  const fixed = { jitter: () => 0.5 };
+  it("指数的に増え、上限で止まる", () => {
+    expect(retryDelayMs(0, fixed)).toBe(1000);
+    expect(retryDelayMs(1, fixed)).toBe(2000);
+    expect(retryDelayMs(3, fixed)).toBe(8000);
+    expect(retryDelayMs(20, fixed)).toBe(60000);
+  });
+  it("ゆらぎは ±25% の範囲", () => {
+    expect(retryDelayMs(2, { jitter: () => 0 })).toBe(3000);
+    expect(retryDelayMs(2, { jitter: () => 1 })).toBe(5000);
+  });
+});
+
+describe("isPermanentError", () => {
+  it("権限エラーは再試行しない", () => {
+    expect(isPermanentError({ code: "permission-denied" })).toBe(true);
+    expect(isPermanentError({ code: "unauthenticated" })).toBe(true);
+  });
+  it("一時的なエラーは再試行する", () => {
+    expect(isPermanentError({ code: "unavailable" })).toBe(false);
+    expect(isPermanentError({ code: "failed-precondition" })).toBe(false);
+    expect(isPermanentError(undefined)).toBe(false);
+  });
+});
+
+describe("formatInviteCodeInput", () => {
+  it("大文字にして 4 文字ごとにハイフンを入れる", () => {
+    expect(formatInviteCodeInput("ab3d")).toBe("AB3D");
+    expect(formatInviteCodeInput("ab3d5f7h")).toBe("AB3D-5F7H");
+    expect(formatInviteCodeInput("AB3D-5F")).toBe("AB3D-5F");
+  });
+  it("使われない文字と 9 文字目以降は捨てる", () => {
+    expect(formatInviteCodeInput("AB0D 1O7HXYZ")).toBe("ABD7-HXYZ");
+    expect(formatInviteCodeInput("")).toBe("");
   });
 });

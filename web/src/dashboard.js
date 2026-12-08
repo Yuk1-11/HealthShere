@@ -25,7 +25,11 @@ import {
   computeStats,
   isStale,
   shouldAlert,
-  toCsv
+  toCsv,
+  formatRelativeTime,
+  retryDelayMs,
+  isPermanentError,
+  formatInviteCodeInput
 } from "./heart-rate.js";
 import {
   createInvite,
@@ -42,20 +46,25 @@ import { purgeOldReadingsDaily } from "./data-cleanup.js";
 const ALERT_FRESHNESS_MS = 10 * 60 * 1000;
 const MAX_READINGS = 3000;
 const HISTORY_ROWS = 50;
+const RANGE_STORAGE_KEY = "healthshare.range";
 
 // ============================================
 // 状態
 // ============================================
 const state = {
   user: null,
-  targetUid: null,        // 表示中の人の UID
-  readings: [],           // 表示中の人の読み取り（昇順）
-  people: new Map(),      // uid -> 表示名（自分 + 見守っている人）
-  unsubReadings: null,
+  targetUid: null,          // 表示中の人の UID
+  range: loadRange(),
+  readings: [],             // 表示中の人の読み取り（昇順）
+  loaded: false,            // 表示中の人の最初のデータが届いたか
+  people: new Map(),        // uid -> 表示名（自分 + 見守っている人）
+  latest: new Map(),        // uid -> 最新の読み取り
+  stopReadings: null,
   unsubShare: [],
-  alertWatchers: new Map(), // uid -> unsubscribe
+  latestWatchers: new Map(), // uid -> stop()
   lastAlerted: new Map(),   // uid -> reading id
-  chart: null
+  chart: null,
+  conn: { fromCache: true, retrying: false }
 };
 
 const $ = (id) => document.getElementById(id);
@@ -65,11 +74,13 @@ const el = {
   userName: $("userName"),
   logoutBtn: $("logoutBtn"),
   notifyBtn: $("notifyBtn"),
-  personSelect: $("personSelect"),
-  liveIndicator: $("liveIndicator"),
+  connStatus: $("connStatus"),
+  peopleList: $("peopleList"),
   alertBanner: $("alertBanner"),
   alertText: $("alertText"),
   alertDismiss: $("alertDismiss"),
+  nowCard: $("nowCard"),
+  viewingName: $("viewingName"),
   currentHeartRate: $("currentHeartRate"),
   heartRateStatus: $("heartRateStatus"),
   lastUpdate: $("lastUpdate"),
@@ -79,6 +90,7 @@ const el = {
   minHeartRate: $("minHeartRate"),
   dataCount: $("dataCount"),
   timeRange: $("timeRange"),
+  chartEmpty: $("chartEmpty"),
   historyTableBody: $("historyTableBody"),
   noDataMessage: $("noDataMessage"),
   exportBtn: $("exportBtn"),
@@ -88,8 +100,80 @@ const el = {
   viewerList: $("viewerList"),
   acceptInviteForm: $("acceptInviteForm"),
   inviteCodeInput: $("inviteCodeInput"),
-  watchingList: $("watchingList")
+  watchingList: $("watchingList"),
+  toast: $("toast")
 };
+
+// ============================================
+// 途切れても自動で再接続する購読
+// onSnapshot はネットワーク断では自動で再接続するが、
+// エラー（インデックス作成中・一時的な障害など）では止まってしまうので張り直す。
+// ============================================
+function resilientSnapshot(makeQuery, onData, { onPermanentError, label }) {
+  let unsub = null;
+  let timer = null;
+  let attempt = 0;
+  let stopped = false;
+
+  const subscribe = () => {
+    if (stopped) return;
+    unsub = onSnapshot(
+      makeQuery(),
+      { includeMetadataChanges: true },
+      (snap) => {
+        attempt = 0;
+        onData(snap);
+      },
+      (error) => {
+        unsub = null;
+        if (stopped) return;
+        if (isPermanentError(error)) {
+          onPermanentError?.(error);
+          return;
+        }
+        const delay = retryDelayMs(attempt++);
+        console.warn(`${label}: ${error.code ?? error.message}。${Math.round(delay / 1000)}秒後に再接続します`);
+        setRetrying(true);
+        timer = setTimeout(subscribe, delay);
+      }
+    );
+  };
+  subscribe();
+
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    unsub?.();
+  };
+}
+
+// ============================================
+// 接続状態の表示
+// ============================================
+function setRetrying(value) {
+  state.conn.retrying = value;
+  renderConnection();
+}
+
+function renderConnection() {
+  let s = "online";
+  let text = "リアルタイム更新中";
+  if (!navigator.onLine) {
+    s = "offline";
+    text = "オフライン（保存済みのデータを表示中）";
+  } else if (state.conn.retrying) {
+    s = "error";
+    text = "再接続しています…";
+  } else if (state.conn.fromCache) {
+    s = "connecting";
+    text = "接続中…";
+  }
+  el.connStatus.dataset.state = s;
+  el.connStatus.querySelector(".conn-text").textContent = text;
+}
+
+window.addEventListener("online", renderConnection);
+window.addEventListener("offline", renderConnection);
 
 // ============================================
 // 認証
@@ -102,74 +186,112 @@ onAuthStateChanged(auth, (user) => {
     el.authRequired.style.display = "flex";
     el.dashboard.style.display = "none";
     el.userName.textContent = "ゲスト";
+    el.connStatus.hidden = true;
+    el.logoutBtn.hidden = true;
     return;
   }
 
   el.authRequired.style.display = "none";
   el.dashboard.style.display = "flex";
+  el.connStatus.hidden = false;
+  el.logoutBtn.hidden = false;
   el.userName.textContent = user.displayName || user.email;
 
   state.people.set(user.uid, "自分");
-  renderPersonSelect();
   selectPerson(user.uid);
-  watchForAlerts(user.uid);
+  watchLatest(user.uid);
   setupSharing(user);
   // 90 日より古い自分の心拍を 1 日 1 回削除（無料枠の保存容量を節約）
   purgeOldReadingsDaily(user.uid).catch((e) => console.warn("古いデータの削除に失敗:", e));
 });
 
 function teardown() {
-  state.unsubReadings?.();
-  state.unsubReadings = null;
+  state.stopReadings?.();
+  state.stopReadings = null;
   state.unsubShare.forEach((u) => u());
   state.unsubShare = [];
-  state.alertWatchers.forEach((u) => u());
-  state.alertWatchers.clear();
+  state.latestWatchers.forEach((stop) => stop());
+  state.latestWatchers.clear();
   state.people.clear();
+  state.latest.clear();
   state.readings = [];
 }
 
 // ============================================
-// 心拍データの購読（表示中の人）
+// 表示する人・期間
 // ============================================
 function selectPerson(uid) {
   state.targetUid = uid;
-  el.personSelect.value = uid === state.user.uid ? "" : uid;
   el.testDataBtn.hidden = !(import.meta.env.DEV && uid === state.user.uid);
+  renderPeople();
   subscribeReadings();
 }
 
+function loadRange() {
+  try {
+    const saved = localStorage.getItem(RANGE_STORAGE_KEY);
+    if (saved && TIME_RANGES[saved]) return saved;
+  } catch {
+    // プライベートブラウズなどで localStorage が使えない
+  }
+  return "24h";
+}
+
+function setRange(range) {
+  if (!TIME_RANGES[range] || range === state.range) return;
+  state.range = range;
+  try { localStorage.setItem(RANGE_STORAGE_KEY, range); } catch { /* 保存できなくても動作は続ける */ }
+  renderRangeControl();
+  subscribeReadings();
+}
+
+function renderRangeControl() {
+  for (const btn of el.timeRange.querySelectorAll("[data-range]")) {
+    const on = btn.dataset.range === state.range;
+    btn.setAttribute("aria-checked", String(on));
+    btn.tabIndex = on ? 0 : -1;
+  }
+}
+
+// ============================================
+// 心拍データの購読（表示中の人・選んだ期間）
+// ============================================
 function subscribeReadings() {
-  state.unsubReadings?.();
+  state.stopReadings?.();
   state.readings = [];
+  state.loaded = false;
   render();
 
-  const range = TIME_RANGES[el.timeRange.value] || TIME_RANGES["24h"];
-  const since = Timestamp.fromMillis(Date.now() - range.hours * 3600 * 1000);
-  const q = query(
-    collection(db, "heartRates"),
-    where("userId", "==", state.targetUid),
-    where("timestamp", ">=", since),
-    orderBy("timestamp", "desc"),
-    limit(MAX_READINGS)
-  );
-
-  state.unsubReadings = onSnapshot(
-    q,
+  const targetUid = state.targetUid;
+  const range = TIME_RANGES[state.range] || TIME_RANGES["24h"];
+  state.stopReadings = resilientSnapshot(
+    () => query(
+      collection(db, "heartRates"),
+      where("userId", "==", targetUid),
+      where("timestamp", ">=", Timestamp.fromMillis(Date.now() - range.hours * 3600 * 1000)),
+      orderBy("timestamp", "desc"),
+      limit(MAX_READINGS)
+    ),
     (snap) => {
       state.readings = normalizeReadings(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      el.liveIndicator.classList.remove("offline");
+      state.loaded = true;
+      state.conn.fromCache = snap.metadata.fromCache;
+      state.conn.retrying = false;
+      renderConnection();
       render();
     },
-    (error) => {
-      console.error("心拍データの購読エラー:", error);
-      el.liveIndicator.classList.add("offline");
-      showBanner(
-        error.code === "permission-denied"
-          ? "このデータを見る権限がありません（共有が解除された可能性があります）"
-          : `データの取得に失敗しました: ${error.message}`,
-        "warning"
-      );
+    {
+      label: "心拍データの購読",
+      onPermanentError: (error) => {
+        state.loaded = true;
+        render();
+        showBanner(
+          error.code === "permission-denied"
+            ? "このデータを見る権限がありません（共有が解除された可能性があります）"
+            : `データの取得に失敗しました: ${error.message}`,
+          "warning"
+        );
+      }
     }
   );
 }
@@ -178,25 +300,15 @@ function subscribeReadings() {
 // 描画
 // ============================================
 function render() {
-  const readings = filterByRange(state.readings, el.timeRange.value);
-  const latest = readings[readings.length - 1];
+  const readings = filterByRange(state.readings, state.range);
+  const latest = state.latest.get(state.targetUid) ?? readings[readings.length - 1];
+  const loading = !state.loaded && !latest;
 
-  // 現在値
-  if (latest) {
-    const status = getHeartRateStatus(latest.bpm);
-    el.currentHeartRate.textContent = latest.bpm;
-    el.heartRateStatus.textContent = status.label;
-    el.heartRateStatus.className = `status-badge status-${status.class}`;
-    el.lastUpdate.textContent = formatDateTime(latest.at);
-  } else {
-    el.currentHeartRate.textContent = "--";
-    el.heartRateStatus.textContent = "不明";
-    el.heartRateStatus.className = "status-badge status-unknown";
-    el.lastUpdate.textContent = "--:--:--";
-  }
-  el.staleWarning.hidden = !(latest ? isStale(latest) : state.readings.length > 0);
+  el.dashboard.classList.toggle("is-loading", loading);
+  el.dashboard.setAttribute("aria-busy", String(loading));
 
-  // 統計
+  renderNow(latest);
+
   const stats = computeStats(readings);
   el.avgHeartRate.textContent = stats.avg ?? "--";
   el.maxHeartRate.textContent = stats.max ?? "--";
@@ -205,22 +317,131 @@ function render() {
 
   renderChart(readings);
   renderHistory(readings);
+  el.chartEmpty.hidden = !state.loaded || readings.length > 0;
 }
 
+function renderNow(latest) {
+  const name = state.targetUid === state.user?.uid ? "自分" : (state.people.get(state.targetUid) || "共有相手");
+  el.viewingName.textContent = name;
+
+  if (latest) {
+    const status = getHeartRateStatus(latest.bpm);
+    const stale = isStale(latest);
+    el.currentHeartRate.textContent = latest.bpm;
+    el.heartRateStatus.textContent = status.label;
+    el.heartRateStatus.className = `status-badge status-${status.class}`;
+    el.lastUpdate.textContent = `${formatRelativeTime(latest.at)}（${formatShortDateTime(latest.at)}）`;
+    el.lastUpdate.dateTime = latest.at.toISOString();
+    el.lastUpdate.title = formatDateTime(latest.at);
+    el.nowCard.dataset.status = status.key;
+    el.nowCard.dataset.stale = String(stale);
+    el.staleWarning.hidden = !stale;
+    document.title = `${latest.bpm} bpm ・ ${name} - HealthShare`;
+  } else {
+    el.currentHeartRate.textContent = "--";
+    el.heartRateStatus.textContent = "不明";
+    el.heartRateStatus.className = "status-badge status-unknown";
+    el.lastUpdate.textContent = state.loaded ? "データなし" : "読み込み中…";
+    el.lastUpdate.removeAttribute("title");
+    el.nowCard.dataset.status = "unknown";
+    el.nowCard.dataset.stale = "false";
+    el.staleWarning.hidden = true;
+    document.title = "HealthShare - 心拍ダッシュボード";
+  }
+}
+
+/** 自分 + 見守っている人のカード（クリックで表示を切り替え） */
+function renderPeople() {
+  const focusedUid = el.peopleList.contains(document.activeElement) ? document.activeElement.dataset.uid : null;
+  const cards = [...state.people.entries()].map(([uid, name]) => {
+    const latest = state.latest.get(uid);
+    const status = latest ? getHeartRateStatus(latest.bpm) : null;
+    const stale = latest ? isStale(latest) : false;
+    const selected = uid === state.targetUid;
+
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "person-card";
+    card.setAttribute("role", "tab");
+    card.setAttribute("aria-selected", String(selected));
+    card.tabIndex = selected ? 0 : -1;
+    card.dataset.uid = uid;
+    card.dataset.status = status?.key ?? "unknown";
+    card.dataset.stale = String(stale);
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "person-name";
+    nameEl.textContent = uid === state.user?.uid ? "自分" : name;
+
+    const meta = document.createElement("span");
+    meta.className = "person-meta";
+    meta.textContent = latest
+      ? `${status.label} ・ ${formatRelativeTime(latest.at)}${stale ? "（途絶）" : ""}`
+      : "データなし";
+
+    const bpm = document.createElement("span");
+    bpm.className = "person-bpm";
+    bpm.append(latest ? String(latest.bpm) : "--");
+    const unit = document.createElement("small");
+    unit.textContent = "bpm";
+    bpm.append(unit);
+
+    card.setAttribute("aria-label",
+      `${nameEl.textContent}: ${latest ? `${latest.bpm} bpm、${status.label}、${formatRelativeTime(latest.at)}` : "データなし"}`);
+    card.append(nameEl, bpm, meta);
+    card.addEventListener("click", () => {
+      if (state.targetUid !== uid) selectPerson(uid);
+    });
+    return card;
+  });
+  el.peopleList.replaceChildren(...cards);
+  // 描き直してもキーボードのフォーカス位置を保つ
+  if (focusedUid) el.peopleList.querySelector(`[data-uid="${focusedUid}"]`)?.focus();
+}
+
+/** グラフの色は CSS のトークンから取る（ダークモードに追従） */
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+/** 正常範囲（50〜100 bpm）を帯で塗る */
+const normalBandPlugin = {
+  id: "normalBand",
+  beforeDatasetsDraw(chart) {
+    const { ctx, chartArea, scales } = chart;
+    if (!chartArea) return;
+    const top = scales.y.getPixelForValue(HEART_RATE_THRESHOLDS.HIGH);
+    const bottom = scales.y.getPixelForValue(HEART_RATE_THRESHOLDS.LOW);
+    ctx.save();
+    ctx.fillStyle = cssVar("--ok-soft");
+    ctx.fillRect(chartArea.left, Math.max(top, chartArea.top), chartArea.width,
+      Math.min(bottom, chartArea.bottom) - Math.max(top, chartArea.top));
+    ctx.restore();
+  }
+};
+
 function renderChart(readings) {
-  const longRange = el.timeRange.value === "7d";
+  const longRange = state.range === "7d";
   const labels = readings.map((r) => (longRange ? formatShortDateTime(r.at) : formatTime(r.at)));
   const values = readings.map((r) => r.bpm);
   const pointColors = readings.map((r) => statusColor(getHeartRateStatus(r.bpm).key));
+  // 異常値だけ点を大きくして目立たせる
+  const pointRadius = readings.map((r) => (getHeartRateStatus(r.bpm).key === "normal" ? 0 : 3.5));
 
   if (state.chart) {
+    const ds = state.chart.data.datasets[0];
     state.chart.data.labels = labels;
-    state.chart.data.datasets[0].data = values;
-    state.chart.data.datasets[0].pointBackgroundColor = pointColors;
+    ds.data = values;
+    ds.pointBackgroundColor = pointColors;
+    ds.pointBorderColor = pointColors;
+    ds.pointRadius = pointRadius;
     state.chart.update("none");
     return;
   }
 
+  const accent = cssVar("--accent");
+  const grid = cssVar("--border");
+  const text = cssVar("--text-muted");
   state.chart = new Chart($("heartRateChart"), {
     type: "line",
     data: {
@@ -229,13 +450,13 @@ function renderChart(readings) {
         {
           label: "心拍数 (bpm)",
           data: values,
-          borderColor: "#667eea",
-          backgroundColor: "rgba(102, 126, 234, 0.1)",
+          borderColor: accent,
+          backgroundColor: "transparent",
           pointBackgroundColor: pointColors,
+          pointBorderColor: pointColors,
           borderWidth: 2,
-          fill: true,
-          tension: 0.3,
-          pointRadius: 2,
+          tension: 0.35,
+          pointRadius,
           pointHoverRadius: 6
         }
       ]
@@ -244,32 +465,49 @@ function renderChart(readings) {
       responsive: true,
       maintainAspectRatio: false,
       animation: false,
+      color: text,
       plugins: {
         legend: { display: false },
         tooltip: {
           mode: "index",
           intersect: false,
-          callbacks: { label: (ctx) => `心拍数: ${ctx.parsed.y} bpm` }
+          displayColors: false,
+          callbacks: {
+            label: (ctx) => `${ctx.parsed.y} bpm（${getHeartRateStatus(ctx.parsed.y).label}）`
+          }
         }
       },
       scales: {
-        x: { grid: { display: false }, ticks: { maxTicksLimit: 10 } },
+        x: {
+          grid: { display: false },
+          ticks: { maxTicksLimit: 8, color: text, maxRotation: 0 },
+          border: { color: grid }
+        },
         y: {
           suggestedMin: HEART_RATE_THRESHOLDS.CRITICAL_LOW,
           suggestedMax: HEART_RATE_THRESHOLDS.HIGH + 20,
-          grid: { color: "rgba(0, 0, 0, 0.05)" },
-          title: { display: true, text: "bpm" }
+          grid: { color: grid },
+          ticks: { color: text },
+          border: { display: false }
         }
       },
       interaction: { mode: "nearest", axis: "x", intersect: false }
-    }
+    },
+    plugins: [normalBandPlugin]
   });
 }
 
+// ダーク / ライトが切り替わったら、グラフを新しい色で作り直す
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  state.chart?.destroy();
+  state.chart = null;
+  if (state.user) render();
+});
+
 function renderHistory(readings) {
   const recent = readings.slice(-HISTORY_ROWS).reverse();
-  el.noDataMessage.style.display = recent.length ? "none" : "block";
-  el.historyTableBody.parentElement.style.display = recent.length ? "table" : "none";
+  el.noDataMessage.style.display = state.loaded && !recent.length ? "block" : "none";
+  el.historyTableBody.closest(".history-table-wrapper").style.display = recent.length ? "block" : "none";
 
   el.historyTableBody.replaceChildren(
     ...recent.map((r) => {
@@ -293,48 +531,75 @@ function renderHistory(readings) {
 }
 
 function statusColor(key) {
-  return { danger: "#f56565", warning: "#ed8936", normal: "#667eea" }[key] || "#a0aec0";
+  return { danger: cssVar("--danger"), warning: cssVar("--warn"), normal: cssVar("--accent") }[key]
+    || cssVar("--text-muted");
 }
 
 // ============================================
-// 異常アラート（自分 + 見守っている全員の最新値を監視）
+// 最新値の監視（人のカード・異常アラート用）
 // ============================================
-function watchForAlerts(uid) {
-  if (state.alertWatchers.has(uid)) return;
-  const q = query(
-    collection(db, "heartRates"),
-    where("userId", "==", uid),
-    orderBy("timestamp", "desc"),
-    limit(1)
-  );
-  const unsub = onSnapshot(
-    q,
+function watchLatest(uid) {
+  if (state.latestWatchers.has(uid)) return;
+  const stop = resilientSnapshot(
+    () => query(
+      collection(db, "heartRates"),
+      where("userId", "==", uid),
+      orderBy("timestamp", "desc"),
+      limit(1)
+    ),
     (snap) => {
       const [latest] = normalizeReadings(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-      if (!latest || Date.now() - latest.at.getTime() > ALERT_FRESHNESS_MS) return;
-      const status = shouldAlert(latest, state.lastAlerted.get(uid));
-      if (!status) return;
-      state.lastAlerted.set(uid, latest.id);
-
-      const who = uid === state.user?.uid ? "あなた" : (state.people.get(uid) || "共有相手");
-      const message = `${status.label}: ${who}の心拍数が ${latest.bpm} bpm です（${formatTime(latest.at)}）`;
-      showBanner(message, status.key);
-      notify(`HealthShare ${status.label}`, message);
+      if (latest) state.latest.set(uid, latest);
+      else state.latest.delete(uid);
+      renderPeople();
+      if (uid === state.targetUid) render();
+      maybeAlert(uid, latest);
     },
-    (error) => console.warn("アラート監視エラー:", uid, error.code)
+    {
+      label: `最新値の監視（${uid}）`,
+      onPermanentError: (error) => console.warn("最新値の監視を停止:", uid, error.code)
+    }
   );
-  state.alertWatchers.set(uid, unsub);
+  state.latestWatchers.set(uid, stop);
 }
 
-function unwatchAlerts(uid) {
-  state.alertWatchers.get(uid)?.();
-  state.alertWatchers.delete(uid);
+function unwatchLatest(uid) {
+  state.latestWatchers.get(uid)?.();
+  state.latestWatchers.delete(uid);
+  state.latest.delete(uid);
 }
 
+function maybeAlert(uid, latest) {
+  if (!latest || Date.now() - latest.at.getTime() > ALERT_FRESHNESS_MS) return;
+  const status = shouldAlert(latest, state.lastAlerted.get(uid));
+  if (!status) return;
+  state.lastAlerted.set(uid, latest.id);
+
+  const who = uid === state.user?.uid ? "あなた" : (state.people.get(uid) || "共有相手");
+  const message = `${status.label}: ${who}の心拍数が ${latest.bpm} bpm です（${formatTime(latest.at)}）`;
+  showBanner(message, status.key);
+  notify(`HealthShare ${status.label}`, message);
+}
+
+// ============================================
+// お知らせ（バナー・トースト・通知）
+// ============================================
+let bannerTimer = null;
 function showBanner(message, kind = "warning") {
+  clearTimeout(bannerTimer);
   el.alertText.textContent = message;
   el.alertBanner.className = `alert-banner alert-${kind}`;
   el.alertBanner.hidden = false;
+  // 異常値の警告は閉じるまで残す。お知らせは時間で消す
+  if (kind === "normal") bannerTimer = setTimeout(() => { el.alertBanner.hidden = true; }, 8000);
+}
+
+let toastTimer = null;
+function showToast(message) {
+  clearTimeout(toastTimer);
+  el.toast.textContent = message;
+  el.toast.hidden = false;
+  toastTimer = setTimeout(() => { el.toast.hidden = true; }, 2500);
 }
 
 function notify(title, body) {
@@ -353,6 +618,7 @@ function setupNotifyButton() {
     const result = await Notification.requestPermission();
     el.notifyBtn.hidden = true;
     if (result === "granted") notify("HealthShare", "異常な心拍数を検知すると通知します");
+    else showToast("通知はブラウザの設定からいつでもオンにできます");
   });
 }
 
@@ -360,18 +626,15 @@ function setupNotifyButton() {
 // 家族共有
 // ============================================
 function setupSharing(user) {
+  const onShareError = (error) => {
+    console.error("共有情報の購読エラー:", error);
+    showBanner("家族共有の情報を取得できませんでした。ページを再読み込みしてください。", "warning");
+  };
+
   state.unsubShare.push(
     watchMyInvites(user, (invites) => {
-      el.inviteList.replaceChildren(
-        ...invites.map((inv) =>
-          listItem(
-            [codeSpan(inv.code), ` 〜${formatShortDateTime(inv.expiresAt.toDate())}まで`],
-            "取消",
-            () => deleteInvite(inv.code)
-          )
-        )
-      );
-    }),
+      el.inviteList.replaceChildren(...invites.map(inviteItem));
+    }, onShareError),
     watchMyViewers(user, (viewers) => {
       el.viewerList.replaceChildren(
         ...(viewers.length
@@ -379,27 +642,28 @@ function setupSharing(user) {
               listItem([v.viewerName || "（名前未設定）"], "解除", async () => {
                 if (confirm(`${v.viewerName || "この人"}への共有を解除しますか？`)) {
                   await removeSharing(v.id);
+                  showToast("共有を解除しました");
                 }
               })
             )
           : [emptyItem("まだいません")])
       );
-    }),
+    }, onShareError),
     watchPeopleIWatch(user, (shares) => {
       const current = new Set(shares.map((s) => s.ownerId));
       // 外れた人の監視を止める
       for (const uid of [...state.people.keys()]) {
         if (uid !== user.uid && !current.has(uid)) {
           state.people.delete(uid);
-          unwatchAlerts(uid);
+          unwatchLatest(uid);
           if (state.targetUid === uid) selectPerson(user.uid);
         }
       }
       for (const s of shares) {
         state.people.set(s.ownerId, s.ownerName || "共有相手");
-        watchForAlerts(s.ownerId);
+        watchLatest(s.ownerId);
       }
-      renderPersonSelect();
+      renderPeople();
 
       el.watchingList.replaceChildren(
         ...(shares.length
@@ -407,24 +671,14 @@ function setupSharing(user) {
               listItem([s.ownerName || "（名前未設定）"], "解除", async () => {
                 if (confirm(`${s.ownerName || "この人"}の見守りをやめますか？`)) {
                   await removeSharing(s.id);
+                  showToast("見守りをやめました");
                 }
               })
             )
           : [emptyItem("まだいません")])
       );
-    })
+    }, onShareError)
   );
-}
-
-function renderPersonSelect() {
-  const options = [...state.people.entries()].map(([uid, name]) => {
-    const opt = document.createElement("option");
-    opt.value = uid === state.user?.uid ? "" : uid;
-    opt.textContent = uid === state.user?.uid ? "自分" : name;
-    return opt;
-  });
-  el.personSelect.replaceChildren(...options);
-  el.personSelect.value = state.targetUid === state.user?.uid ? "" : state.targetUid || "";
 }
 
 function listItem(content, actionLabel, onAction) {
@@ -433,7 +687,7 @@ function listItem(content, actionLabel, onAction) {
   span.append(...content);
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.className = "btn-secondary btn-sm";
+  btn.className = "btn btn-danger-ghost btn-sm";
   btn.textContent = actionLabel;
   btn.addEventListener("click", async () => {
     btn.disabled = true;
@@ -456,29 +710,87 @@ function emptyItem(text) {
   return li;
 }
 
-function codeSpan(code) {
-  const c = document.createElement("code");
-  c.className = "invite-code";
-  c.textContent = code;
-  c.title = "クリックでコピー";
-  c.addEventListener("click", () => navigator.clipboard?.writeText(code));
-  return c;
+const displayCode = (code) => `${code.slice(0, 4)}-${code.slice(4)}`;
+
+async function copyCode(code) {
+  try {
+    await navigator.clipboard.writeText(displayCode(code));
+    showToast(`招待コード ${displayCode(code)} をコピーしました`);
+  } catch {
+    showToast("コピーできませんでした。コードを書き写して伝えてください");
+  }
+}
+
+function inviteItem(inv) {
+  const li = document.createElement("li");
+
+  const code = document.createElement("code");
+  code.className = "invite-code";
+  code.textContent = displayCode(inv.code);
+  code.title = "クリックでコピー";
+  code.addEventListener("click", () => copyCode(inv.code));
+
+  const expiry = document.createElement("span");
+  expiry.className = "invite-expiry";
+  expiry.textContent = `${formatShortDateTime(inv.expiresAt.toDate())} まで有効`;
+
+  const actions = document.createElement("span");
+  actions.className = "invite-actions";
+  const copyBtn = document.createElement("button");
+  copyBtn.type = "button";
+  copyBtn.className = "btn btn-ghost btn-sm";
+  copyBtn.textContent = "コピー";
+  copyBtn.addEventListener("click", () => copyCode(inv.code));
+  actions.append(copyBtn);
+
+  if (navigator.share) {
+    const shareBtn = document.createElement("button");
+    shareBtn.type = "button";
+    shareBtn.className = "btn btn-ghost btn-sm";
+    shareBtn.textContent = "送る";
+    shareBtn.addEventListener("click", () => {
+      navigator.share({
+        title: "HealthShare の招待コード",
+        text: `HealthShare で私の心拍を見守ってください。招待コード: ${displayCode(inv.code)}（24時間有効）`
+      }).catch(() => {});
+    });
+    actions.append(shareBtn);
+  }
+
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button";
+  cancelBtn.className = "btn btn-danger-ghost btn-sm";
+  cancelBtn.textContent = "取消";
+  cancelBtn.addEventListener("click", async () => {
+    cancelBtn.disabled = true;
+    try {
+      await deleteInvite(inv.code);
+    } catch (e) {
+      cancelBtn.disabled = false;
+      showBanner(`取り消せませんでした: ${e.message}`, "warning");
+    }
+  });
+  actions.append(cancelBtn);
+
+  li.append(code, expiry, actions);
+  return li;
 }
 
 // ============================================
 // エクスポート / テストデータ
 // ============================================
 function handleExport() {
-  const readings = filterByRange(state.readings, el.timeRange.value);
+  const readings = filterByRange(state.readings, state.range);
   if (!readings.length) {
-    showBanner("エクスポートするデータがありません", "warning");
+    showToast("この期間にダウンロードできるデータがありません");
     return;
   }
   const blob = new Blob([toCsv(readings)], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
+  const who = state.targetUid === state.user?.uid ? "me" : "family";
   a.href = url;
-  a.download = `heartrate_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `heartrate_${who}_${state.range}_${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -525,10 +837,34 @@ el.logoutBtn.addEventListener("click", async () => {
   await signOut(auth);
   window.location.href = "index.html";
 });
-el.timeRange.addEventListener("change", subscribeReadings);
-el.personSelect.addEventListener("change", () => {
-  selectPerson(el.personSelect.value || state.user.uid);
+
+el.timeRange.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-range]");
+  if (btn) setRange(btn.dataset.range);
 });
+// ラジオグループは矢印キーで選択を動かす
+el.timeRange.addEventListener("keydown", (e) => {
+  if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  const keys = Object.keys(TIME_RANGES);
+  const next = keys[(keys.indexOf(state.range) + (e.key === "ArrowRight" ? 1 : keys.length - 1)) % keys.length];
+  setRange(next);
+  el.timeRange.querySelector(`[data-range="${next}"]`).focus();
+  e.preventDefault();
+});
+
+// 人のカードも矢印キーで移動できるようにする
+el.peopleList.addEventListener("keydown", (e) => {
+  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+  const cards = [...el.peopleList.querySelectorAll(".person-card")];
+  const i = cards.indexOf(document.activeElement);
+  if (i < 0) return;
+  const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
+  const next = cards[(i + step + cards.length) % cards.length];
+  next.focus();
+  next.click();
+  e.preventDefault();
+});
+
 el.alertDismiss.addEventListener("click", () => {
   el.alertBanner.hidden = true;
 });
@@ -537,37 +873,61 @@ el.testDataBtn.addEventListener("click", async () => {
   el.testDataBtn.disabled = true;
   try {
     await addTestData();
+    showToast("テストデータを追加しました");
   } catch (e) {
     showBanner(`テストデータの追加に失敗しました: ${e.message}`, "warning");
   } finally {
     el.testDataBtn.disabled = false;
   }
 });
+
 el.createInviteBtn.addEventListener("click", async () => {
   el.createInviteBtn.disabled = true;
   try {
     const { code } = await createInvite(state.user);
-    navigator.clipboard?.writeText(code).catch(() => {});
+    await copyCode(code);
   } catch (e) {
     showBanner(`招待コードの発行に失敗しました: ${e.message}`, "warning");
   } finally {
     el.createInviteBtn.disabled = false;
   }
 });
+
+el.inviteCodeInput.addEventListener("input", () => {
+  const formatted = formatInviteCodeInput(el.inviteCodeInput.value);
+  if (formatted !== el.inviteCodeInput.value) el.inviteCodeInput.value = formatted;
+});
+
 el.acceptInviteForm.addEventListener("submit", async (e) => {
   e.preventDefault();
+  const submitBtn = el.acceptInviteForm.querySelector("button[type=submit]");
+  submitBtn.disabled = true;
   try {
     const { ownerId, ownerName } = await acceptInvite(state.user, el.inviteCodeInput.value);
     el.inviteCodeInput.value = "";
     state.people.set(ownerId, ownerName || "共有相手");
-    renderPersonSelect();
+    watchLatest(ownerId);
     selectPerson(ownerId);
     showBanner(`${ownerName || "共有相手"}の心拍を見守れるようになりました`, "normal");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   } catch (err) {
     showBanner(err.code === "permission-denied" ? "招待コードが無効か期限切れです" : err.message, "warning");
+  } finally {
+    submitBtn.disabled = false;
   }
 });
 
-// 時間経過で「データが途絶えている」表示や期間フィルタを更新する
-setInterval(() => state.user && render(), 60 * 1000);
+// 時間経過で「○分前」「データが途絶えている」の表示を更新する
+const refreshTimes = () => {
+  if (!state.user) return;
+  renderPeople();
+  render();
+};
+setInterval(refreshTimes, 60 * 1000);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") refreshTimes();
+});
+
+renderRangeControl();
+renderConnection();
 setupNotifyButton();

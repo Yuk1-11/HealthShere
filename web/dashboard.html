@@ -2,190 +2,183 @@
 <html lang="ja">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
     <title>HealthShare - 心拍ダッシュボード</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="./src/dashboard.css">
 </head>
 
 <body>
-    <!-- ヘッダー -->
-    <header class="header">
-        <div class="header-content">
-            <a class="logo" href="index.html">
-                <span class="logo-icon">❤️</span>
-                <span class="logo-text">HealthShare</span>
+    <a class="skip-link" href="#main">本文へ移動</a>
+
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" href="index.html" aria-label="HealthShare トップへ">
+                <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.2 4.4 2.5h1.8c.8-1.3 2.3-2.5 4.4-2.5 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg>
+                <span>HealthShare</span>
             </a>
-            <div class="header-actions">
-                <button id="notifyBtn" class="btn-secondary btn-sm" type="button" hidden>🔔 通知を有効にする</button>
-                <div class="user-menu">
-                    <span id="userName">ゲスト</span>
-                    <button id="logoutBtn" class="btn-secondary btn-sm" type="button">ログアウト</button>
-                </div>
+            <div class="topbar-actions">
+                <span id="connStatus" class="conn-pill" data-state="connecting" role="status" aria-live="polite">
+                    <span class="conn-dot" aria-hidden="true"></span><span class="conn-text">接続中…</span>
+                </span>
+                <button id="notifyBtn" class="btn btn-ghost btn-sm" type="button" aria-label="異常時のブラウザ通知をオンにする" hidden><span aria-hidden="true">🔔</span><span class="btn-label">通知をオン</span></button>
+                <span id="userName" class="user-name">ゲスト</span>
+                <button id="logoutBtn" class="btn btn-ghost btn-sm" type="button">ログアウト</button>
             </div>
         </div>
     </header>
 
-    <main class="main-content">
+    <main id="main" class="container">
         <!-- 未ログイン -->
         <section id="authRequired" class="auth-required" style="display: none;">
-            <div class="auth-card">
-                <h2>🔐 ログインが必要です</h2>
-                <p>心拍ダッシュボードを表示するにはログインしてください。</p>
-                <a href="index.html" class="btn-primary">ログイン・登録ページへ</a>
+            <div class="card auth-card">
+                <h1>ログインが必要です</h1>
+                <p class="muted">心拍ダッシュボードを表示するにはログインしてください。</p>
+                <a href="index.html" class="btn btn-primary">ログイン・登録ページへ</a>
             </div>
         </section>
 
-        <section id="dashboard" class="dashboard" style="display: none;">
-            <!-- 異常アラート -->
+        <section id="dashboard" class="dashboard is-loading" style="display: none;" aria-busy="true">
+            <!-- 異常アラート・お知らせ -->
             <div id="alertBanner" class="alert-banner" role="alert" hidden>
-                <span id="alertText"></span>
+                <span class="alert-icon" aria-hidden="true">!</span>
+                <span id="alertText" class="alert-text"></span>
                 <button id="alertDismiss" class="btn-icon" type="button" aria-label="閉じる">✕</button>
             </div>
 
-            <!-- 表示する人の切り替え -->
-            <div class="person-bar">
-                <label for="personSelect" class="info-label">表示中</label>
-                <select id="personSelect" class="select-control">
-                    <option value="">自分</option>
-                </select>
-                <span id="liveIndicator" class="live-indicator" title="リアルタイム更新中">● LIVE</span>
-            </div>
+            <!-- 見守り（自分 + 家族） -->
+            <section class="people" aria-labelledby="peopleTitle">
+                <div class="section-head">
+                    <h2 id="peopleTitle" class="section-title">見守り</h2>
+                    <a class="link-sm" href="#share">＋ 家族を追加</a>
+                </div>
+                <div id="peopleList" class="people-grid" role="tablist" aria-label="表示する人"></div>
+            </section>
 
-            <!-- 現在の心拍数 -->
-            <div class="current-heart-rate-section">
-                <div class="heart-rate-card">
-                    <div class="heart-rate-display">
-                        <div class="heart-icon pulse">❤️</div>
-                        <div class="heart-rate-value">
-                            <span id="currentHeartRate">--</span>
-                            <span class="unit">bpm</span>
-                        </div>
+            <!-- 現在の心拍 + 統計 -->
+            <section class="overview">
+                <div class="card now-card" id="nowCard" data-status="unknown">
+                    <div class="now-head">
+                        <span id="viewingName" class="now-name">自分</span>
+                        <span id="heartRateStatus" class="status-badge status-unknown">不明</span>
                     </div>
-                    <div class="heart-rate-info">
-                        <div class="info-item">
-                            <span class="info-label">状態</span>
-                            <span id="heartRateStatus" class="status-badge status-unknown">不明</span>
-                        </div>
-                        <div class="info-item">
-                            <span class="info-label">最終更新</span>
-                            <span id="lastUpdate">--:--:--</span>
-                        </div>
-                        <div id="staleWarning" class="stale-warning" hidden>
-                            ⏱ 30分以上データが届いていません。Apple Watch を装着しているか確認してください。
-                        </div>
+                    <div class="now-value" aria-live="polite">
+                        <svg class="now-heart" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.1 0 3.6 1.2 4.4 2.5h1.8c.8-1.3 2.3-2.5 4.4-2.5 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg>
+                        <span id="currentHeartRate" class="now-bpm">--</span>
+                        <span class="now-unit">bpm</span>
+                    </div>
+                    <p class="now-meta">
+                        最終更新 <time id="lastUpdate">--</time>
+                    </p>
+                    <div id="staleWarning" class="stale-warning" hidden>
+                        30分以上データが届いていません。Apple Watch の装着と、iPhone アプリのログイン状態を確認してください。
                     </div>
                 </div>
-            </div>
 
-            <!-- 統計情報 -->
-            <div class="stats-section">
                 <div class="stats-grid">
-                    <div class="stat-card">
-                        <div class="stat-icon">📈</div>
-                        <div class="stat-content">
-                            <span class="stat-value" id="avgHeartRate">--</span>
-                            <span class="stat-label">平均心拍数</span>
-                        </div>
+                    <div class="card stat">
+                        <span class="stat-label">平均</span>
+                        <span class="stat-value"><span id="avgHeartRate">--</span><small>bpm</small></span>
                     </div>
-                    <div class="stat-card">
-                        <div class="stat-icon">⬆️</div>
-                        <div class="stat-content">
-                            <span class="stat-value" id="maxHeartRate">--</span>
-                            <span class="stat-label">最高心拍数</span>
-                        </div>
+                    <div class="card stat">
+                        <span class="stat-label">最高</span>
+                        <span class="stat-value"><span id="maxHeartRate">--</span><small>bpm</small></span>
                     </div>
-                    <div class="stat-card">
-                        <div class="stat-icon">⬇️</div>
-                        <div class="stat-content">
-                            <span class="stat-value" id="minHeartRate">--</span>
-                            <span class="stat-label">最低心拍数</span>
-                        </div>
+                    <div class="card stat">
+                        <span class="stat-label">最低</span>
+                        <span class="stat-value"><span id="minHeartRate">--</span><small>bpm</small></span>
                     </div>
-                    <div class="stat-card">
-                        <div class="stat-icon">📊</div>
-                        <div class="stat-content">
-                            <span class="stat-value" id="dataCount">0</span>
-                            <span class="stat-label">データ数</span>
-                        </div>
+                    <div class="card stat">
+                        <span class="stat-label">データ数</span>
+                        <span class="stat-value"><span id="dataCount">0</span><small>件</small></span>
                     </div>
                 </div>
-            </div>
+            </section>
 
             <!-- グラフ -->
-            <div class="chart-section">
-                <div class="chart-header">
-                    <h3>📈 心拍数推移</h3>
-                    <div class="chart-controls">
-                        <select id="timeRange" class="select-control">
-                            <option value="1h">直近1時間</option>
-                            <option value="6h">直近6時間</option>
-                            <option value="24h" selected>直近24時間</option>
-                            <option value="7d">直近7日間</option>
-                        </select>
+            <section class="card chart-card" aria-labelledby="chartTitle">
+                <div class="card-head">
+                    <h2 id="chartTitle" class="card-title">心拍数の推移</h2>
+                    <div id="timeRange" class="segmented" role="radiogroup" aria-label="表示期間">
+                        <button type="button" role="radio" data-range="1h" aria-checked="false">1時間</button>
+                        <button type="button" role="radio" data-range="6h" aria-checked="false">6時間</button>
+                        <button type="button" role="radio" data-range="24h" aria-checked="true">24時間</button>
+                        <button type="button" role="radio" data-range="7d" aria-checked="false">7日間</button>
                     </div>
                 </div>
                 <div class="chart-container">
-                    <canvas id="heartRateChart"></canvas>
+                    <canvas id="heartRateChart" role="img" aria-label="心拍数の推移グラフ"></canvas>
+                    <div id="chartEmpty" class="chart-empty" hidden>
+                        <p>この期間の心拍データがありません</p>
+                        <p class="muted">iPhone アプリでログインし、Apple Watch を装着すると自動で届きます。</p>
+                    </div>
                 </div>
-            </div>
+                <p class="chart-legend muted"><span class="legend-band" aria-hidden="true"></span>帯の範囲（50〜100 bpm）が正常の目安です</p>
+            </section>
 
             <!-- 履歴 -->
-            <div class="history-section">
-                <div class="history-header">
-                    <h3>📋 心拍数履歴（新しい順・最大50件）</h3>
-                    <div class="history-actions">
-                        <button id="testDataBtn" class="btn-secondary btn-sm" type="button" hidden>🧪 テストデータ追加</button>
-                        <button id="exportBtn" class="btn-secondary btn-sm" type="button">CSVエクスポート</button>
+            <section class="card history-card" aria-labelledby="historyTitle">
+                <div class="card-head">
+                    <h2 id="historyTitle" class="card-title">履歴 <span class="muted small">新しい順・最大50件</span></h2>
+                    <div class="card-actions">
+                        <button id="testDataBtn" class="btn btn-ghost btn-sm" type="button" hidden>🧪 テストデータ追加</button>
+                        <button id="exportBtn" class="btn btn-ghost btn-sm" type="button">CSV をダウンロード</button>
                     </div>
                 </div>
                 <div class="history-table-wrapper">
                     <table class="history-table">
                         <thead>
                             <tr>
-                                <th>日時</th>
-                                <th>心拍数</th>
-                                <th>状態</th>
+                                <th scope="col">日時</th>
+                                <th scope="col">心拍数</th>
+                                <th scope="col">状態</th>
                             </tr>
                         </thead>
                         <tbody id="historyTableBody"></tbody>
                     </table>
                 </div>
-                <div id="noDataMessage" class="no-data-message" style="display: none;">
+                <div id="noDataMessage" class="empty-state" style="display: none;">
                     <p>この期間の心拍データがありません。</p>
-                    <p class="hint">iPhone アプリでログインし、Apple Watch を装着すると自動で送信されます。</p>
+                    <p class="muted">iPhone アプリでログインし、Apple Watch を装着すると自動で送信されます。</p>
                 </div>
-            </div>
+            </section>
 
             <!-- 家族共有 -->
-            <div class="share-section">
-                <h3>👨‍👩‍👧 家族共有</h3>
+            <section id="share" class="share" aria-labelledby="shareTitle">
+                <h2 id="shareTitle" class="section-title">家族共有</h2>
                 <div class="share-grid">
-                    <div class="share-card">
-                        <h4>自分の心拍を見せる</h4>
-                        <p class="hint">招待コードを発行して、見守ってほしい人に伝えてください（24時間有効）。</p>
-                        <button id="createInviteBtn" class="btn-primary btn-sm" type="button">招待コードを発行</button>
-                        <ul id="inviteList" class="share-list"></ul>
-                        <h5>見ている人</h5>
+                    <div class="card share-card">
+                        <h3 class="card-title">自分の心拍を見せる</h3>
+                        <p class="muted">招待コードを発行して、見守ってほしい人に伝えてください（24時間有効・1回ごとに発行）。</p>
+                        <button id="createInviteBtn" class="btn btn-primary" type="button">招待コードを発行</button>
+                        <ul id="inviteList" class="invite-list"></ul>
+                        <h4 class="list-title">見ている人</h4>
                         <ul id="viewerList" class="share-list"></ul>
                     </div>
-                    <div class="share-card">
-                        <h4>家族の心拍を見る</h4>
-                        <p class="hint">相手から受け取った招待コードを入力してください。</p>
+                    <div class="card share-card">
+                        <h3 class="card-title">家族の心拍を見る</h3>
+                        <p class="muted">相手から受け取った 8 文字の招待コードを入力してください。</p>
                         <form id="acceptInviteForm" class="invite-form">
-                            <input id="inviteCodeInput" class="select-control" type="text" maxlength="9"
-                                   placeholder="例: AB3D5F7H" autocomplete="off" autocapitalize="characters">
-                            <button class="btn-primary btn-sm" type="submit">追加</button>
+                            <label class="visually-hidden" for="inviteCodeInput">招待コード</label>
+                            <input id="inviteCodeInput" class="input" type="text" maxlength="9" inputmode="latin"
+                                   placeholder="例: AB3D-5F7H" autocomplete="off" autocapitalize="characters" spellcheck="false">
+                            <button class="btn btn-primary" type="submit">追加</button>
                         </form>
-                        <h5>見守っている人</h5>
+                        <h4 class="list-title">見守っている人</h4>
                         <ul id="watchingList" class="share-list"></ul>
                     </div>
                 </div>
-            </div>
+            </section>
         </section>
     </main>
 
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
     <footer class="footer">
-        <p>&copy; 2026 HealthShare. 本サービスは医療機器ではありません。体調に異変を感じたら医療機関に相談してください。</p>
+        <p>&copy; 2026 HealthShare ・ 本サービスは医療機器ではありません。体調に異変を感じたら医療機関に相談してください。</p>
     </footer>
 
     <script type="module" src="./src/dashboard.js"></script>

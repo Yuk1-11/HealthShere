@@ -47,7 +47,7 @@ export async function deleteInvite(code) {
 }
 
 /** 自分が発行した有効な招待コードを購読する */
-export function watchMyInvites(user, callback) {
+export function watchMyInvites(user, callback, onError) {
   const q = query(collection(db, "invites"), where("ownerId", "==", user.uid));
   return onSnapshot(q, (snap) => {
     const now = Date.now();
@@ -55,7 +55,7 @@ export function watchMyInvites(user, callback) {
       .map((d) => ({ code: d.id, ...d.data() }))
       .filter((i) => i.expiresAt?.toMillis?.() > now);
     callback(invites);
-  });
+  }, onError);
 }
 
 /** 招待コードを使って相手の心拍を見られるようにする */
@@ -87,19 +87,19 @@ export async function acceptInvite(user, rawCode) {
 }
 
 /** 自分が見守っている人の一覧 */
-export function watchPeopleIWatch(user, callback) {
+export function watchPeopleIWatch(user, callback, onError) {
   const q = query(collection(db, "sharing"), where("viewerId", "==", user.uid));
   return onSnapshot(q, (snap) => {
     callback(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-  });
+  }, onError);
 }
 
 /** 自分の心拍を見ている人の一覧 */
-export function watchMyViewers(user, callback) {
+export function watchMyViewers(user, callback, onError) {
   const q = query(collection(db, "sharing"), where("ownerId", "==", user.uid));
   return onSnapshot(q, (snap) => {
     callback(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
-  });
+  }, onError);
 }
 
 export async function removeSharing(sharingId) {
