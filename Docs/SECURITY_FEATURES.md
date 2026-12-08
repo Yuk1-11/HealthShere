@@ -1,5 +1,7 @@
 # HealthShare 高度なセキュリティ機能
 
+> ⚠️ ここで説明している機能の多くは `web/experimental/`（本番ビルド対象外）と、削除済みの Cloud Functions の実験コードです。現在の構成は [README](../README.md) と [data-model.md](data-model.md) を参照してください。
+
 ## 概要
 
 HealthShare では、ユーザーのセキュリティを強化するために、以下の高度なセキュリティ機能を実装しています：

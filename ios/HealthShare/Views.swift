@@ -10,7 +10,7 @@ struct RootView: View {
             } else if auth.user == nil {
                 LoginView()
             } else {
-                MonitorView()
+                MainTabView()
             }
         }
         .animation(.default, value: auth.user?.uid)
@@ -103,6 +103,19 @@ struct LoginView: View {
     }
 }
 
+// MARK: - タブ
+
+struct MainTabView: View {
+    var body: some View {
+        TabView {
+            MonitorView()
+                .tabItem { Label("自分", systemImage: "heart.fill") }
+            FamilyView()
+                .tabItem { Label("家族", systemImage: "person.2.fill") }
+        }
+    }
+}
+
 // MARK: - メイン画面
 
 struct MonitorView: View {
@@ -158,7 +171,7 @@ struct MonitorView: View {
                 }
 
                 Section {
-                    Text("家族の招待・心拍の閲覧は Web ダッシュボードから行えます。本アプリは医療機器ではありません。")
+                    Text("家族の招待・心拍の閲覧は「家族」タブ（または Web ダッシュボード）から行えます。本アプリは医療機器ではありません。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

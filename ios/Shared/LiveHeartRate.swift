@@ -39,4 +39,7 @@ enum WatchKeys {
     /// iPhone → Watch の applicationContext: iPhone でログイン済みか
     static let phoneSignedIn = "phoneSignedIn"
     static let phoneUserName = "phoneUserName"
+    /// iPhone → Watch の applicationContext: 見守っている家族の最新心拍（[[String: Any]]）
+    static let family = "family"
+    static let familyUpdatedAt = "familyUpdatedAt"
 }

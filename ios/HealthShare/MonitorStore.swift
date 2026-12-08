@@ -1,5 +1,6 @@
 import Foundation
 import FirebaseAuth
+import Combine
 
 /// アプリ全体の状態。HealthKit / Watch から受け取った心拍を Firestore に送る。
 @MainActor
@@ -7,6 +8,7 @@ final class MonitorStore: ObservableObject {
     static let shared = MonitorStore()
 
     let auth = AuthManager()
+    let family = FamilyStore()
     private let health = HealthKitManager()
     private let uploader = HeartRateUploader()
     private let phoneSession = PhoneSessionManager()
@@ -35,6 +37,7 @@ final class MonitorStore: ObservableObject {
     private static let healthAuthKey = "healthAuthorizationRequested"
     private var started = false
     private var liveTimeout: Task<Void, Never>?
+    private var familyForwarding: AnyCancellable?
 
     private init() {
         let defaults = UserDefaults.standard
@@ -52,12 +55,29 @@ final class MonitorStore: ObservableObject {
         auth.onChange = { [weak self] user in
             guard let self else { return }
             self.phoneSession.updateSignInState(signedIn: user != nil, userName: self.auth.displayName)
+            if let user {
+                self.family.start(userId: user.uid, userName: self.auth.displayName)
+                Task { await RetentionCleaner.purgeIfNeeded(userId: user.uid) }
+            } else {
+                self.family.stop()
+            }
             self.restartObserving()
         }
         auth.start()
 
         phoneSession.onLiveHeartRate = { [weak self] live in self?.handleLive(live) }
         phoneSession.activate()
+
+        // 見守っている家族の最新心拍を Apple Watch に転送する
+        familyForwarding = family.$watching
+            .map { people in
+                people.map {
+                    FamilyMemberSnapshot(id: $0.id, name: $0.name, bpm: $0.latest?.bpm, date: $0.latest?.date)
+                }
+            }
+            .removeDuplicates()
+            .debounce(for: .seconds(1), scheduler: RunLoop.main)
+            .sink { [weak self] members in self?.phoneSession.updateFamily(members) }
 
         restartObserving()
     }
@@ -85,9 +105,30 @@ final class MonitorStore: ObservableObject {
         }
     }
 
+    /// アプリが前面に来たとき
+    func appDidBecomeActive() {
+        syncNow()
+        Task { await AlertNotifier.shared.refreshStatus() }
+        if let uid = auth.user?.uid {
+            Task { await RetentionCleaner.purgeIfNeeded(userId: uid) }
+        }
+    }
+
+    /// BGAppRefreshTask から呼ばれる
+    func performBackgroundRefresh() async {
+        guard FirebaseBootstrap.isConfigured else { return }
+        startIfPossible()
+        // バックグラウンド起動直後は認証リスナーより先に currentUser が使える
+        guard let uid = auth.user?.uid ?? Auth.auth().currentUser?.uid else { return }
+        syncNow()
+        await family.checkOnce(userId: uid)
+        await RetentionCleaner.purgeIfNeeded(userId: uid)
+    }
+
     func signOut() {
         if let uid = auth.user?.uid { health.resetAnchor(userId: uid) }
         health.stopObserving()
+        family.stop()
         auth.signOut()
         latestBPM = nil
         latestDate = nil

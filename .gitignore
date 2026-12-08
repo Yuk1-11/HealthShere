@@ -16,3 +16,12 @@ DerivedData/
 build/
 .swiftpm/
 ios/**/GoogleService-Info.plist
+
+# ローカルの Firebase 設定（.env と同じ扱い）
+meta.env
+# 旧 Xcode プロジェクト（ios/ に移行済み）
+/HealthShere/
+
+# Playwright
+test-results/
+playwright-report/

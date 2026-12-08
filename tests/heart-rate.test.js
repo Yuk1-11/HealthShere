@@ -10,7 +10,10 @@ import {
   generateInviteCode,
   normalizeInviteCode,
   isValidInviteCode,
-  sharingDocId
+  sharingDocId,
+  RETENTION_DAYS,
+  retentionCutoff,
+  shouldRunDaily
 } from "../web/src/heart-rate.js";
 
 const at = (iso) => new Date(iso);
@@ -113,5 +116,20 @@ describe("招待コード", () => {
 
   it("共有ドキュメント ID はルールと同じ形式", () => {
     expect(sharingDocId("viewer", "owner")).toBe("viewer_owner");
+  });
+});
+
+describe("データ保存期間", () => {
+  it("90 日前より古いものが削除対象", () => {
+    const now = new Date("2026-12-07T00:00:00Z");
+    expect(RETENTION_DAYS).toBe(90);
+    expect(retentionCutoff(now).toISOString()).toBe("2026-09-08T00:00:00.000Z");
+  });
+
+  it("削除は 1 日 1 回", () => {
+    const now = Date.parse("2026-12-07T12:00:00Z");
+    expect(shouldRunDaily(null, now)).toBe(true);
+    expect(shouldRunDaily(now - 60 * 60 * 1000, now)).toBe(false);
+    expect(shouldRunDaily(now - 25 * 60 * 60 * 1000, now)).toBe(true);
   });
 });

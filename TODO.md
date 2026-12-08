@@ -5,17 +5,18 @@
 - [x] Apple Watch → iPhone → Firestore への心拍送信（ヘルスケア常時同期 + ライブ計測）
 - [x] Web ダッシュボードのリアルタイム表示・時間範囲切り替え
 - [x] 異常心拍のアラート（バナー・ブラウザ通知）とデータ途絶の警告
-- [x] 家族共有（招待コード）
+- [x] 家族共有（招待コード）— Web と iPhone アプリの両方
 - [x] Firestore セキュリティルールの統合・強化とテスト
 - [x] ログイン・パスワード変更・退会の不具合修正
 - [x] 不要フォルダ（vite-project / Dashboard / MarketingSite / 壊れたサブモジュール）の整理
+- [x] 無料プラン（Spark）で動く構成に整理: Cloud Functions を削除し、退会時・90 日経過データの削除をクライアントで実施
+- [x] 見守る人の iPhone への異常通知（ローカル通知 + バックグラウンド更新）
+- [x] Issue / Pull Request テンプレート、GitHub Actions の CI
+- [x] Firestore ルールのテストをローカルで実行して確認（13 件すべて成功）
+- [x] iOS / watchOS アプリの実機向けビルド成功（Team: 7A38M26876 / com.WithU.HealthShere）
+- [x] E2E テスト（Playwright + Firebase Emulator）: 登録 → メール確認 → ログイン → 心拍表示 → 招待コードで家族共有 → 解除
+- [x] Apple Watch アプリで見守っている家族の最新心拍を表示（iPhone から applicationContext で転送）
 
 ## 次にやること
 
 - [ ] 実機（iPhone + Apple Watch）でビルド・動作確認し、必要なら project.yml を調整
-- [ ] `npm run test:rules` をローカルで実行して Firestore ルールを確認
-- [ ] Cloud Functions を新しい共有方式（invites / sharing）に合わせて整理し、退会時に sharing・invites・heartRates を削除
-- [ ] 異常値を見守る人の iPhone にプッシュ通知（FCM）
-- [ ] 古い心拍データの自動削除（例: 90 日）
-- [ ] E2E テスト（Playwright + Firebase Emulator）
-- [ ] Issue / Pull Request テンプレート

@@ -11,8 +11,8 @@ options:
 settings:
   base:
     # ↓ 自分の Apple Developer チームIDとバンドルIDに書き換えてください
-    DEVELOPMENT_TEAM: ""
-    HS_BUNDLE_ID: com.example.healthshare
+    DEVELOPMENT_TEAM: "7A38M26876"
+    HS_BUNDLE_ID: com.WithU.HealthShere
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
@@ -55,6 +55,9 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSHealthShareUsageDescription: Apple Watch が計測した心拍数を読み取り、あなたが共有を許可した家族に届けるために使用します。
         NSHealthUpdateUsageDescription: 心拍数の計測のためにヘルスケアを使用します。
+        # バックグラウンド更新（見守り相手の異常チェック・ヘルスケア同期・古いデータの削除）
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: ["$(PRODUCT_BUNDLE_IDENTIFIER).refresh"]
     entitlements:
       path: HealthShare/HealthShare.entitlements
       properties:

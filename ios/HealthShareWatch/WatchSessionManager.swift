@@ -8,6 +8,9 @@ final class WatchSessionManager: NSObject, ObservableObject, WCSessionDelegate {
     @Published private(set) var phoneSignedIn = false
     @Published private(set) var phoneUserName = ""
     @Published private(set) var isReachable = false
+    /// iPhone から届いた、見守っている家族の最新心拍
+    @Published private(set) var family: [FamilyMemberSnapshot] = []
+    @Published private(set) var familyUpdatedAt: Date?
 
     /// iPhone に届かないときに transferUserInfo で溜める間隔（正常値のみ間引く）
     private let queuedInterval: TimeInterval = 60
@@ -63,9 +66,14 @@ final class WatchSessionManager: NSObject, ObservableObject, WCSessionDelegate {
     private func apply(_ context: [String: Any]) {
         guard let signedIn = context[WatchKeys.phoneSignedIn] as? Bool else { return }
         let name = context[WatchKeys.phoneUserName] as? String ?? ""
+        let family = signedIn ? FamilyMemberSnapshot.decode(context[WatchKeys.family]) : []
+        let updatedAt = (context[WatchKeys.familyUpdatedAt] as? TimeInterval)
+            .map(Date.init(timeIntervalSince1970:))
         DispatchQueue.main.async {
             self.phoneSignedIn = signedIn
             self.phoneUserName = name
+            self.family = family
+            self.familyUpdatedAt = updatedAt
         }
     }
 }

@@ -8,9 +8,6 @@
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
     "predeploy": ["npm run build"]
   },
-  "functions": {
-    "source": "functions"
-  },
   "emulators": {
     "auth": { "port": 9099 },
     "firestore": { "port": 8080 },

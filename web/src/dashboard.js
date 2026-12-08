@@ -36,6 +36,7 @@ import {
   watchMyViewers,
   removeSharing
 } from "./sharing.js";
+import { purgeOldReadingsDaily } from "./data-cleanup.js";
 
 /** 起動直後に古い異常値で通知しないよう、この時間より新しい値だけ通知する */
 const ALERT_FRESHNESS_MS = 10 * 60 * 1000;
@@ -113,6 +114,8 @@ onAuthStateChanged(auth, (user) => {
   selectPerson(user.uid);
   watchForAlerts(user.uid);
   setupSharing(user);
+  // 90 日より古い自分の心拍を 1 日 1 回削除（無料枠の保存容量を節約）
+  purgeOldReadingsDaily(user.uid).catch((e) => console.warn("古いデータの削除に失敗:", e));
 });
 
 function teardown() {

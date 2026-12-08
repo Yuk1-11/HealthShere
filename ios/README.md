@@ -17,7 +17,7 @@ Apple Watch ──(ライブ計測: 5秒おき / WatchConnectivity)──▶ iPh
 ```
 ios/
 ├── project.yml                 XcodeGen 設定（.xcodeproj はここから生成）
-├── Shared/                     iPhone と Watch で共通（閾値・メッセージ形式）
+├── Shared/                     iPhone と Watch で共通（閾値・メッセージ形式・家族の心拍）
 ├── HealthShare/                iPhone アプリ
 │   ├── HealthShareApp.swift    起動・Firebase 初期化
 │   ├── AuthManager.swift       Firebase Authentication
@@ -25,11 +25,16 @@ ios/
 │   ├── HeartRateUploader.swift Firestore への書き込み
 │   ├── PhoneSessionManager.swift Watch からの受信
 │   ├── MonitorStore.swift      全体の状態管理
-│   └── Views.swift             画面
+│   ├── FamilyStore.swift       家族共有（招待コード・見守り）
+│   ├── AlertNotifier.swift     異常値のローカル通知
+│   ├── BackgroundWork.swift    バックグラウンド更新・90日より古いデータの削除
+│   ├── InviteCode.swift        招待コードの生成・検証
+│   ├── Views.swift             画面（自分タブ）
+│   └── FamilyView.swift        画面（家族タブ）
 └── HealthShareWatch/           Apple Watch アプリ
     ├── WorkoutManager.swift    ライブ計測（HKWorkoutSession）
-    ├── WatchSessionManager.swift iPhone への送信
-    └── WatchContentView.swift  画面
+    ├── WatchSessionManager.swift iPhone への送信・家族の心拍の受信
+    └── WatchContentView.swift  画面（自分のライブ計測・家族の最新心拍）
 ```
 
 ## セットアップ
@@ -57,6 +62,27 @@ ios/
 5. アプリで Web 版と同じアカウントでログイン →「ヘルスケアへのアクセスを許可」。
 
 > アカウント作成とメール認証は Web 版で行ってください（iOS アプリはログインのみ）。
+
+## 家族タブ（見守り）
+
+- **招待コードを発行**: 自分の心拍を見せたい人がコードを発行し、相手に伝える（24 時間有効、共有ボタンで送れる）
+- **家族の心拍を見る**: もらったコードを入力すると、その人の最新の心拍が一覧に出る
+- **通知**: 見守っている人の心拍が「注意」「危険」になると iPhone に通知が届く
+- 共有の解除は行を左にスワイプ
+
+### 通知の仕組みと制限（無料で動かすため）
+
+プッシュ通知（FCM）は Cloud Functions が必要で、Firebase の有料プランになるため使っていません。
+代わりにアプリ自身が Firestore を監視して**ローカル通知**を出します。
+
+| 状態 | 通知 |
+|---|---|
+| アプリを開いている / 直前まで使っていた | すぐ届く |
+| バックグラウンド | iOS がバックグラウンド更新を許したときに確認（おおむね 15 分以上の間隔、保証なし） |
+| アプリを上にスワイプして終了 | 届かない |
+
+確実に気づきたい場合は、Web ダッシュボードをパソコンで開いたままにする（ブラウザ通知）ことも併用してください。
+「設定 → 一般 → Appのバックグラウンド更新」がオンになっている必要があります。
 
 ## うまくいかないとき
 
