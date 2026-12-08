@@ -18,6 +18,7 @@ import {
   getDoc
 } from "firebase/firestore";
 import { deleteAllMyData } from "./data-cleanup.js";
+import { checkPassword, passwordRequirementMessage, PASSWORD_POLICY_TEXT } from "./password-policy.js";
 
 // ============================================
 // 定数定義
@@ -37,7 +38,6 @@ const VALIDATION_RULES = {
   EMAIL: { max: 254 }
 };
 
-const COMMON_PASSWORDS = ['password', '123456', 'qwerty', 'abc123'];
 
 // ============================================
 // ユーティリティ関数
@@ -60,50 +60,43 @@ function isValidEmail(email) {
 }
 
 /**
- * パスワードの強度を検証する
+ * 入力欄の下に条件のチェックリストを表示し、入力に合わせて ✓ を付ける
  */
-function validatePasswordStrength(password) {
-  const errors = [];
-  const { min, max } = VALIDATION_RULES.PASSWORD;
+function attachPasswordChecklist(input, { onlyWhenTyped = false, title = "パスワードの条件" } = {}) {
+  if (!input) return;
+  const box = document.createElement("div");
+  box.className = "pw-rules";
+  box.id = `${input.id}Rules`;
+  const heading = document.createElement("p");
+  heading.className = "pw-rules-title";
+  heading.textContent = title;
+  const list = document.createElement("ul");
+  box.append(heading, list);
+  input.setAttribute("aria-describedby", box.id);
+  input.insertAdjacentElement("afterend", box);
 
-  if (password.length < min) {
-    errors.push(`パスワードは${min}文字以上である必要があります`);
-  }
-  if (password.length > max) {
-    errors.push(`パスワードは${max}文字以下である必要があります`);
-  }
-  if (!/[A-Z]/.test(password)) {
-    errors.push("パスワードには大文字を1文字以上含めてください");
-  }
-  if (!/[a-z]/.test(password)) {
-    errors.push("パスワードには小文字を1文字以上含めてください");
-  }
-  if (!/\d/.test(password)) {
-    errors.push("パスワードには数字を1文字以上含めてください");
-  }
-  if (!/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password)) {
-    errors.push("パスワードには特殊文字（!@#$%^&*など）を1文字以上含めてください");
-  }
-
-  if (COMMON_PASSWORDS.some(p => password.toLowerCase().includes(p))) {
-    errors.push("一般的なパスワードは使用できません");
-  }
-
-  return { isValid: errors.length === 0, errors };
-}
-
-/**
- * パスワード強度を計算する（0-6の6段階）
- */
-function calculatePasswordStrength(password) {
-  let strength = 0;
-  if (password.length >= 8) strength += 1;
-  if (password.length >= 12) strength += 1;
-  if (/[A-Z]/.test(password)) strength += 1;
-  if (/[a-z]/.test(password)) strength += 1;
-  if (/\d/.test(password)) strength += 1;
-  if (/[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password)) strength += 1;
-  return strength;
+  const render = () => {
+    const { results } = checkPassword(input.value);
+    list.replaceChildren(...results.map((r) => {
+      const li = document.createElement("li");
+      li.className = r.ok ? "ok" : "";
+      const mark = document.createElement("span");
+      mark.className = "pw-mark";
+      mark.setAttribute("aria-hidden", "true");
+      mark.textContent = r.ok ? "✓" : "・";
+      const text = document.createElement("span");
+      text.textContent = r.label;
+      const sr = document.createElement("span");
+      sr.className = "visually-hidden";
+      sr.textContent = r.ok ? "（満たしています）" : "（まだです）";
+      li.append(mark, text, sr);
+      return li;
+    }));
+    box.hidden = onlyWhenTyped && input.value.length === 0;
+  };
+  input.addEventListener("input", render);
+  render();
+  return render;
 }
 
 // ============================================
@@ -239,7 +232,6 @@ function initializeDOMElements() {
     emailInput: document.getElementById("emailInput"),
     passwordInput: document.getElementById("passwordInput"),
     nameInput: document.getElementById("nameInput"),
-    passwordStrength: document.getElementById("passwordStrength"),
     profileSection: document.getElementById("profileSection"),
     profileNameInput: document.getElementById("profileNameInput"),
     profileBioInput: document.getElementById("profileBioInput"),
@@ -319,29 +311,13 @@ class ShortcutManager {
     if (emailInput) emailInput.value = '';
     if (passwordInput) passwordInput.value = '';
     if (nameInput) nameInput.value = '';
-    updatePasswordStrengthIndicator('');
+    refreshRegisterChecklist?.();
   }
 }
 
 // ============================================
 // パスワード強度インジケーター
 // ============================================
-const STRENGTH_LEVELS = ["非常に弱い", "弱い", "普通", "強い", "非常に強い", "最強"];
-const STRENGTH_COLORS = ["#ff4444", "#ff6644", "#ffaa00", "#dddd00", "#88cc00", "#44aa00"];
-
-function updatePasswordStrengthIndicator(password) {
-  const { passwordStrength } = domElements;
-  if (!passwordStrength) return;
-
-  if (!password) {
-    passwordStrength.textContent = "";
-    return;
-  }
-
-  const strength = calculatePasswordStrength(password);
-  passwordStrength.textContent = `パスワード強度: ${STRENGTH_LEVELS[strength]}`;
-  passwordStrength.style.color = STRENGTH_COLORS[strength];
-}
 
 // ============================================
 // 認証処理
@@ -380,9 +356,10 @@ async function handleRegister() {
 
   if (hasError) return;
 
-  const passwordValidation = validatePasswordStrength(password);
-  if (!passwordValidation.isValid) {
-    setInputValidity(passwordInput, false, passwordValidation.errors.join("\n"));
+  const passwordMessage = passwordRequirementMessage(password);
+  if (passwordMessage) {
+    setInputValidity(passwordInput, false, passwordMessage);
+    showToast(passwordMessage, 'warning', 6000);
     return;
   }
 
@@ -420,7 +397,8 @@ async function handleRegister() {
       'auth/email-already-in-use': 'このメールアドレスは既に登録されています',
       'auth/invalid-email': '無効なメールアドレスです',
       'auth/operation-not-allowed': 'この操作は許可されていません',
-      'auth/weak-password': 'パスワードが弱すぎます'
+      'auth/weak-password': PASSWORD_POLICY_TEXT,
+      'auth/password-does-not-meet-requirements': PASSWORD_POLICY_TEXT
     };
     const message = errorMessages[error.code] || `登録失敗：${error.message}`;
     showToast(message, 'error');
@@ -634,9 +612,11 @@ async function handleChangePassword() {
     return;
   }
 
-  const passwordValidation = validatePasswordStrength(newPwd);
-  if (!passwordValidation.isValid) {
-    showToast("パスワードの設定が不適切です：" + passwordValidation.errors.join("、"), 'warning');
+  const passwordMessage = passwordRequirementMessage(newPwd);
+  if (passwordMessage) {
+    setInputValidity(newPassword, false, passwordMessage);
+    showToast(passwordMessage, 'warning', 6000);
+    newPassword.focus();
     return;
   }
 
@@ -661,7 +641,8 @@ async function handleChangePassword() {
     const messages = {
       'auth/invalid-credential': '現在のパスワードが正しくありません',
       'auth/wrong-password': '現在のパスワードが正しくありません',
-      'auth/weak-password': '新しいパスワードが弱すぎます',
+      'auth/weak-password': PASSWORD_POLICY_TEXT,
+      'auth/password-does-not-meet-requirements': PASSWORD_POLICY_TEXT,
       'auth/too-many-requests': '試行が多すぎます。しばらく待ってからお試しください',
       'auth/network-request-failed': '通信できませんでした。接続を確認してください'
     };
@@ -718,15 +699,19 @@ async function handleDeleteAccount() {
 // メイン初期化処理
 // ============================================
 let shortcutManager;
+let refreshRegisterChecklist;
 
 document.addEventListener("DOMContentLoaded", () => {
   initializeDOMElements();
   shortcutManager = new ShortcutManager();
   setupAuthStateListener();
 
-  domElements.passwordInput?.addEventListener('input', () => {
-    updatePasswordStrengthIndicator(domElements.passwordInput.value);
+  // ログインと共用の欄なので、入力し始めたときだけ条件を出す
+  refreshRegisterChecklist = attachPasswordChecklist(domElements.passwordInput, {
+    onlyWhenTyped: true,
+    title: "新規登録のときのパスワードの条件"
   });
+  attachPasswordChecklist(domElements.newPassword, { onlyWhenTyped: true });
 
   domElements.registerBtn?.addEventListener("click", handleRegister);
   domElements.loginBtn?.addEventListener("click", handleLogin);
