@@ -9,57 +9,96 @@ struct WatchContentView: View {
             content
                 .navigationTitle("HealthShare")
         }
+        .tint(Theme.accent)
     }
 
     private var content: some View {
         ScrollView {
-            VStack(spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Image(systemName: "heart.fill").foregroundStyle(.red)
-                    Text(workout.heartRate.map(String.init) ?? "--")
-                        .font(.system(size: 44, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                    Text("bpm").font(.footnote).foregroundStyle(.secondary)
-                }
-
-                if let status = workout.status {
-                    Text(status.label)
-                        .font(.headline)
-                        .foregroundStyle(status.color)
-                }
+            VStack(spacing: 10) {
+                nowCard
 
                 Button {
                     Task {
                         if workout.isRunning { workout.stop() } else { await workout.start() }
                     }
                 } label: {
-                    Label(workout.isRunning ? "停止" : "ライブ計測",
-                          systemImage: workout.isRunning ? "stop.fill" : "play.fill")
+                    Label(workout.isRunning ? "計測を停止" : "ライブ計測",
+                          systemImage: workout.isRunning ? "stop.fill" : "waveform.path.ecg")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity)
                 }
-                .tint(workout.isRunning ? .red : .green)
-
-                Text(phoneStatus)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                .tint(workout.isRunning ? Theme.danger : Theme.accent)
 
                 if let error = workout.errorMessage {
-                    Text(error).font(.footnote).foregroundStyle(.red)
+                    WatchNotice(symbol: "exclamationmark.octagon.fill", text: error, color: Theme.danger)
                 }
 
-                if workout.isRunning {
-                    Text("計測中はバッテリーを多く消費します")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+                connectionRow
 
                 if connection.phoneSignedIn {
                     FamilySection(members: connection.family, updatedAt: connection.familyUpdatedAt)
-                        .padding(.top, 8)
+                        .padding(.top, 6)
                 }
             }
-            .padding(.horizontal)
+            .padding(.horizontal, 4)
         }
+    }
+
+    /// 現在の心拍（iPhone / Web の now-card と同じ構成）
+    private var nowCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Image(systemName: "heart.fill")
+                    .foregroundStyle(Theme.heart)
+                    .symbolEffectPulse(workout.isRunning)
+                    .accessibilityHidden(true)
+                Text(workout.isRunning ? "ライブ" : "自分")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(workout.isRunning ? Theme.heart : .secondary)
+                Spacer()
+                if let status = workout.status {
+                    WatchStatusBadge(status: status)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(workout.heartRate.map(String.init) ?? "--")
+                    .font(.system(size: 46, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
+                Text("bpm").font(.footnote).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(workout.heartRate.map { "心拍数 \($0) bpm" } ?? "心拍数のデータなし")
+            if workout.isRunning {
+                Text("計測中はバッテリーを多く消費します")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusMedium, style: .continuous))
+    }
+
+    private var connectionRow: some View {
+        HStack(alignment: .top, spacing: 6) {
+            Circle()
+                .fill(connectionColor)
+                .frame(width: 7, height: 7)
+                .padding(.top, 5)
+                .accessibilityHidden(true)
+            Text(phoneStatus)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var connectionColor: Color {
+        if !connection.phoneSignedIn { return Theme.warn }
+        return connection.isReachable ? Theme.ok : .secondary
     }
 
     private var phoneStatus: String {
@@ -68,6 +107,42 @@ struct WatchContentView: View {
         }
         let link = connection.isReachable ? "iPhone と接続中" : "iPhone に後で送信"
         return connection.phoneUserName.isEmpty ? link : "\(connection.phoneUserName) · \(link)"
+    }
+}
+
+/// Watch 用の小さな状態バッジ（色 + アイコン + 文字）
+struct WatchStatusBadge: View {
+    let status: HeartRateStatus
+    var stale = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Image(systemName: stale ? "clock.badge.exclamationmark" : status.symbolName)
+            Text(stale ? "途絶" : status.label)
+        }
+        .font(.caption2.weight(.semibold))
+        .foregroundStyle(stale ? Theme.warnText : status.textColor)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background((stale ? Theme.warn : status.color).opacity(0.2), in: Capsule())
+        .accessibilityLabel("状態: \(stale ? "途絶" : status.label)")
+    }
+}
+
+struct WatchNotice: View {
+    let symbol: String
+    let text: String
+    let color: Color
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: symbol).foregroundStyle(color)
+            Text(text).font(.caption2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(8)
+        .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -80,6 +155,7 @@ struct FamilySection: View {
         VStack(alignment: .leading, spacing: 6) {
             Label("家族", systemImage: "person.2.fill")
                 .font(.headline)
+                .foregroundStyle(Theme.accent)
 
             if members.isEmpty {
                 Text("見守っている家族はいません。iPhone の「家族」タブで招待コードを入力すると表示されます。")
@@ -110,41 +186,56 @@ struct FamilyRow: View {
     let now: Date
 
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            VStack(alignment: .leading, spacing: 2) {
+        let stale = member.isStale(now: now)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline) {
                 Text(member.name)
-                    .font(.footnote)
+                    .font(.footnote.weight(.semibold))
                     .lineLimit(1)
-                Text(detail)
-                    .font(.caption2)
-                    .foregroundStyle(member.isStale(now: now) ? .orange : .secondary)
+                Spacer(minLength: 4)
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text(member.bpm.map(String.init) ?? "--")
+                        .font(.system(.title3, design: .rounded).bold())
+                        .monospacedDigit()
+                        .foregroundStyle(bpmColor(stale: stale))
+                    Text("bpm").font(.caption2).foregroundStyle(.secondary)
+                }
             }
-            Spacer(minLength: 4)
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text(member.bpm.map(String.init) ?? "--")
-                    .font(.system(.title3, design: .rounded).bold())
-                    .monospacedDigit()
-                    .foregroundStyle(member.isStale(now: now) ? .secondary : (member.status?.color ?? .primary))
-                Text("bpm").font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+                if let status = member.status, member.bpm != nil {
+                    WatchStatusBadge(status: status, stale: stale)
+                }
+                Text(member.date.map { RelativeTime.string(from: $0, now: now) } ?? "データなし")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(8)
-        .background(.gray.opacity(0.2), in: RoundedRectangle(cornerRadius: 10))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusMedium, style: .continuous))
+        .overlay(alignment: .leading) {
+            if !stale, let status = member.status, status.isAbnormal {
+                RoundedRectangle(cornerRadius: 2).fill(status.color)
+                    .frame(width: 3).padding(.vertical, 10)
+                    .accessibilityHidden(true)
+            }
+        }
         .accessibilityElement(children: .combine)
     }
 
-    private var detail: String {
-        guard let date = member.date else { return "データなし" }
-        let minutes = Int(now.timeIntervalSince(date) / 60)
-        let ago: String
-        switch minutes {
-        case ..<1: ago = "たった今"
-        case ..<60: ago = "\(minutes)分前"
-        case ..<(60 * 24): ago = "\(minutes / 60)時間前"
-        default: ago = "\(minutes / (60 * 24))日前"
+    private func bpmColor(stale: Bool) -> Color {
+        if stale { return .secondary }
+        guard let status = member.status, status.isAbnormal else { return .primary }
+        return status.textColor
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func symbolEffectPulse(_ active: Bool) -> some View {
+        if #available(watchOS 10.0, *) {
+            self.symbolEffect(.pulse, isActive: active)
+        } else {
+            self
         }
-        if member.isStale(now: now) { return "\(ago) · 途絶" }
-        if let status = member.status, status.isAbnormal { return "\(ago) · \(status.label)" }
-        return ago
     }
 }

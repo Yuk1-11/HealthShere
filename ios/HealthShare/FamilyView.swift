@@ -13,18 +13,22 @@ struct FamilyView: View {
     var body: some View {
         NavigationStack {
             List {
+                if let error = family.errorMessage {
+                    Section {
+                        NoticeBanner(kind: .error, text: error)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+                }
                 watchingSection
                 joinSection
                 notificationSection
                 inviteSection
                 viewersSection
 
-                if let error = family.errorMessage {
-                    Section("エラー") {
-                        Text(error).foregroundStyle(.red)
-                    }
-                }
             }
+            .listStyle(.insetGrouped)
+            .themedListBackground()
             .navigationTitle("家族")
             .confirmationDialog(
                 pendingRemoval?.title ?? "",
@@ -47,11 +51,15 @@ struct FamilyView: View {
     private var watchingSection: some View {
         Section {
             if family.watching.isEmpty {
-                Text("まだいません。家族から招待コードをもらって下で入力してください。")
-                    .foregroundStyle(.secondary)
+                EmptyRow(symbol: "person.2",
+                         text: "まだいません。家族から招待コードをもらって、下で入力してください。")
+                    .cardRow()
             }
             ForEach(family.watching) { person in
-                WatchedPersonRow(person: person)
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    WatchedPersonRow(person: person, now: context.date)
+                }
+                    .cardRow()
                     .swipeActions {
                         Button("解除", role: .destructive) {
                             pendingRemoval = PendingRemoval(
@@ -73,11 +81,13 @@ struct FamilyView: View {
 
     private var joinSection: some View {
         Section {
-            HStack {
-                TextField("招待コード（8文字）", text: $codeInput)
+            HStack(spacing: 10) {
+                TextField("例: AB3D5F7H", text: $codeInput)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
                     .font(.body.monospaced())
+                    .accessibilityLabel("招待コード（8文字）")
+                    .modifier(FieldBackground())
                 Button {
                     Task {
                         isJoining = true
@@ -85,12 +95,18 @@ struct FamilyView: View {
                         isJoining = false
                     }
                 } label: {
-                    if isJoining { ProgressView() } else { Text("参加").bold() }
+                    if isJoining { ProgressView().tint(Theme.onAccent) } else { Text("追加") }
                 }
+                .buttonStyle(PrimaryButtonStyle())
+                .frame(width: 88)
                 .disabled(codeInput.trimmingCharacters(in: .whitespaces).isEmpty || isJoining)
             }
+            .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
+            .cardRow()
         } header: {
             Text("家族の心拍を見る")
+        } footer: {
+            Text("相手から受け取った 8 文字の招待コードを入力してください。")
         }
     }
 
@@ -104,10 +120,12 @@ struct FamilyView: View {
                     } label: {
                         Label("異常時に通知を受け取る", systemImage: "bell.badge")
                     }
+                    .cardRow()
                 } else if let url = URL(string: UIApplication.openSettingsURLString) {
                     Link(destination: url) {
                         Label("設定アプリで通知をオンにする", systemImage: "bell.slash")
                     }
+                    .cardRow()
                 }
             } footer: {
                 Text("見守っている人の心拍が「注意」「危険」になると通知します。")
@@ -121,6 +139,7 @@ struct FamilyView: View {
         Section {
             ForEach(family.invites) { invite in
                 InviteRow(invite: invite)
+                    .cardRow()
                     .swipeActions {
                         Button("取消", role: .destructive) {
                             Task { await family.deleteInvite(invite) }
@@ -135,13 +154,16 @@ struct FamilyView: View {
                 }
             } label: {
                 HStack {
-                    Label("招待コードを発行", systemImage: "qrcode")
                     if isCreatingInvite {
-                        Spacer()
-                        ProgressView()
+                        ProgressView().tint(Theme.onAccent)
+                    } else {
+                        Label("招待コードを発行", systemImage: "plus")
                     }
                 }
             }
+            .buttonStyle(PrimaryButtonStyle())
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
             .disabled(isCreatingInvite)
         } header: {
             Text("自分の心拍を見せる")
@@ -153,10 +175,15 @@ struct FamilyView: View {
     private var viewersSection: some View {
         Section("自分の心拍を見ている人") {
             if family.viewers.isEmpty {
-                Text("まだいません").foregroundStyle(.secondary)
+                EmptyRow(symbol: "eye", text: "まだいません")
+                    .cardRow()
             }
             ForEach(family.viewers) { viewer in
-                Text(viewer.name)
+                HStack(spacing: 12) {
+                    Avatar(name: viewer.name)
+                    Text(viewer.name)
+                }
+                .cardRow()
                     .swipeActions {
                         Button("解除", role: .destructive) {
                             pendingRemoval = PendingRemoval(
@@ -179,44 +206,88 @@ private struct PendingRemoval: Equatable {
 
 // MARK: - 行
 
-private struct WatchedPersonRow: View {
-    let person: WatchedPerson
+/// 名前の頭文字を丸で表示する
+struct Avatar: View {
+    let name: String
+
+    var body: some View {
+        Text(String(name.trimmingCharacters(in: .whitespaces).prefix(1)).uppercased())
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Theme.accent)
+            .frame(width: 36, height: 36)
+            .background(Theme.accent.opacity(0.14), in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+private struct EmptyRow: View {
+    let symbol: String
+    let text: String
 
     var body: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(person.name).font(.headline)
-                Text(caption)
-                    .font(.caption)
-                    .foregroundStyle(person.isStale ? Color.orange : Color.secondary)
-            }
-            Spacer()
-            if let latest = person.latest, let status = person.status {
-                VStack(alignment: .trailing, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 2) {
-                        Text("\(latest.bpm)")
-                            .font(.title2.bold())
-                            .monospacedDigit()
-                        Text("bpm").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Text(status.label)
-                        .font(.caption.bold())
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(status.color.opacity(0.15), in: Capsule())
-                        .foregroundStyle(status.color)
-                }
-            } else {
-                Text("--").font(.title2.bold()).foregroundStyle(.secondary)
-            }
+            Image(systemName: symbol)
+                .foregroundStyle(.secondary)
+                .frame(width: 36)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// 見守っている人のカード（Web の person card と同じ構成）
+private struct WatchedPersonRow: View {
+    let person: WatchedPerson
+    let now: Date
+
+    private var isStale: Bool {
+        guard let latest = person.latest else { return true }
+        return now.timeIntervalSince(latest.date) > 30 * 60
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Avatar(name: person.name)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(person.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    if person.latest != nil {
+                        StatusBadge(status: person.status, stale: isStale)
+                    }
+                    Text(caption)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(person.latest.map { "\($0.bpm)" } ?? "--")
+                    .font(.system(.title, design: .rounded).weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(bpmColor)
+                Text("bpm").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var bpmColor: Color {
+        guard !isStale, let status = person.status, status.isAbnormal else {
+            return isStale ? .secondary : .primary
+        }
+        return status.textColor
     }
 
     private var caption: String {
         guard let latest = person.latest else { return "まだデータがありません" }
-        let time = latest.date.formatted(date: .abbreviated, time: .shortened)
-        return person.isStale ? "⚠️ 30分以上更新なし · \(time)" : time
+        return RelativeTime.string(from: latest.date, now: now)
     }
 }
 
@@ -224,20 +295,33 @@ private struct InviteRow: View {
     let invite: Invite
 
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(invite.id)
-                    .font(.title3.monospaced().bold())
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(formatted)
+                    .font(.system(.title2, design: .monospaced).weight(.bold))
+                    .foregroundStyle(Theme.accent)
                     .textSelection(.enabled)
-                Text("\(invite.expiresAt.formatted(date: .abbreviated, time: .shortened)) まで")
+                    .accessibilityLabel("招待コード \(invite.id.map(String.init).joined(separator: " "))")
+                Label("\(invite.expiresAt.formatted(date: .abbreviated, time: .shortened)) まで有効", systemImage: "clock")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
             ShareLink(item: "HealthShare の招待コード: \(invite.id)（24時間有効）") {
                 Image(systemName: "square.and.arrow.up")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .background(Theme.accent.opacity(0.14), in: Circle())
             }
             .buttonStyle(.borderless)
+            .accessibilityLabel("招待コードを送る")
         }
+        .padding(.vertical, 4)
+    }
+
+    /// Web と同じく 4 文字ずつ区切って読みやすくする
+    private var formatted: String {
+        guard invite.id.count == 8 else { return invite.id }
+        return "\(invite.id.prefix(4))-\(invite.id.suffix(4))"
     }
 }
