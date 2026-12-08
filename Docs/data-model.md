@@ -1,7 +1,7 @@
 # データモデル（現行）
 
-> `firestore-design.md` の `shareRequests` / `shareGroups` は旧設計です。共有は下記の
-> `invites` + `sharing`（招待コード方式）で実装しています。ルールは `firestore.rules` が正です。
+> 共有は `invites` + `sharing`（招待コード方式）で実装しています。ルールは `firestore.rules` が正で、
+> そのテストは `tests/firestore.rules.test.js` です。セキュリティ対策の一覧は [security.md](security.md)。
 
 ## heartRates/{id}
 
@@ -33,6 +33,8 @@
 | expiresAt | timestamp（25 時間以内） |
 
 - コードを知っている人は 1 件だけ取得できる（一覧は所有者のみ）。
+- **使い捨て**：参加者が共有を作るとき、同じバッチでこのドキュメントを削除する（ルールで強制）。
+- 作成時は同じバッチで `rateLimits/{uid}/actions/invite` を更新する必要がある（10 秒に 1 回まで）。
 
 ## sharing/{viewerId}_{ownerId}
 
@@ -43,8 +45,19 @@
 | inviteCode | 使った招待コード |
 | createdAt | timestamp |
 
-- 閲覧者が、期限内で所有者が一致する招待コードを持っているときだけ作成できる。
+- 閲覧者が、期限内で所有者・名前が一致する招待コードを持っているときだけ作成できる。
+- 作成と同じバッチで、招待コードの削除と `rateLimits/{uid}/actions/join` の更新（5 秒に 1 回まで）が必要。
+- 閲覧者は、自分の分（`{自分のUID}_…`）なら存在しなくても取得を試せる（「すでに見守っています」の判定用）。
 - 所有者・閲覧者のどちらからでも削除（共有解除）できる。更新は禁止。
+
+## rateLimits/{uid}/actions/{invite|join}
+
+| フィールド | 型 | 説明 |
+|---|---|---|
+| at | timestamp | 最後に実行したサーバー時刻（`request.time` と一致必須） |
+
+- Cloud Functions を使わずにサーバー側で連続実行を止めるための記録。本人のみ読み書きでき、削除は不可。
+- 前回から `invite` は 10 秒、`join` は 5 秒たたないと更新できない。
 
 ## 異常値の閾値
 
@@ -59,8 +72,12 @@ Web ダッシュボードと iPhone アプリは、30 分以上データが届�
 ## 退会時のデータ削除
 
 Web の退会処理が、認証情報を消す前に次をブラウザから削除します（`web/src/data-cleanup.js`）。
+400 件ずつのバッチで、件数が何万件あっても順に消し、通信エラーは間隔を空けて再試行します。
+削除に時間がかかっても失敗しないよう、認証情報を消す直前にもう一度パスワードで再認証します。
 
 - 自分の `heartRates`
 - 自分が発行した `invites`
 - 自分が関わる `sharing`（見せている・見ている の両方）
 - `users/{uid}`
+
+`rateLimits/{uid}` は時刻だけのドキュメントなので残ります（削除を許すと制限を回避できるため）。

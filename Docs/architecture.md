@@ -80,43 +80,22 @@ HealthShareはApple Watchの心拍数をリアルタイムで共有できるサ�
 - CSS
 - JavaScript
 - Chart.js
-- Node.js
 - Firebase SDK
-
----
-
-## Marketing Site
-
-役割
-
-- サービス紹介
-- アカウント作成
-- お問い合わせ
-
-使用技術
-
-- HTML
-- CSS
-- JavaScript
-- Firebase Authentication
-- Firebase Hosting
-- Vite
 
 ---
 
 # セキュリティ設計
 
-- Firebase Authenticationでユーザー認証
-- Firestore Security Rulesでアクセス制御
+- Firebase Authentication でユーザー認証（メール/パスワード、メール確認、再設定メール）
+- Firestore Security Rules でアクセス制御・値の検証・レート制限・招待コードの使い捨て
+- Cloud Functions は使わない（無料の Spark プランで動かすため）
 
+詳細は [security.md](security.md)、データ構造は [data-model.md](data-model.md)。
 
 ---
 
 # 将来拡張
 
-- 心拍異常通知
-- Apple Watchグラフ表示
-- 家族共有
-- 高齢者見守り機能
-- クラウドファンディング対応
-
+- Apple Watch でのグラフ表示
+- Firebase App Check（reCAPTCHA / App Attest）による不正クライアントの遮断
+- iPhone アプリからの退会

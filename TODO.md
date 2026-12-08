@@ -17,6 +17,12 @@
 - [x] E2E テスト（Playwright + Firebase Emulator）: 登録 → メール確認 → ログイン → 心拍表示 → 招待コードで家族共有 → 解除
 - [x] Apple Watch アプリで見守っている家族の最新心拍を表示（iPhone から applicationContext で転送）
 
+- [x] セキュリティ強化: 招待コードの使い捨て・サーバー側レート制限（ルール）・名前の偽装防止・パスワード再設定・CSP などのヘッダー・大量データの削除・ルールテスト拡充
+- [x] 構成の整理: 実験コード（web/experimental）と旧設計ドキュメントを削除し、README / Docs を現行構成に統一
+
 ## 次にやること
+
+- [ ] Firebase コンソールで「メール列挙保護」とパスワードポリシーを有効化
+- [ ] Firebase App Check の導入を検討
 
 - [ ] 実機（iPhone + Apple Watch）でビルド・動作確認し、必要なら project.yml を調整

@@ -176,20 +176,42 @@ final class FamilyStore: ObservableObject {
 
     // MARK: - 操作
 
-    /// 招待コードを発行する（24 時間有効）
+    /// 連続実行の間隔（秒）。firestore.rules の cooldownSeconds と同じ値
+    private enum Cooldown {
+        static let invite = 10
+        static let join = 5
+    }
+
+    /// 操作の実行時刻を記録する（ルールが同じバッチでの更新を要求する）
+    private func touchRateLimit(_ batch: WriteBatch, userId: String, action: String) {
+        let ref = db.collection("rateLimits").document(userId).collection("actions").document(action)
+        batch.setData(["at": FieldValue.serverTimestamp()], forDocument: ref)
+    }
+
+    private static func isPermissionDenied(_ error: Error) -> Bool {
+        let ns = error as NSError
+        return ns.domain == FirestoreErrorDomain && ns.code == FirestoreErrorCode.permissionDenied.rawValue
+    }
+
+    /// 招待コードを発行する（24 時間有効・1 回だけ使える）
     func createInvite() async {
         guard let userId else { return }
         let code = InviteCode.generate()
+        let batch = db.batch()
+        batch.setData([
+            "ownerId": userId,
+            "ownerName": userName,
+            "createdAt": FieldValue.serverTimestamp(),
+            "expiresAt": Timestamp(date: Date().addingTimeInterval(InviteCode.ttl))
+        ], forDocument: db.collection("invites").document(code))
+        touchRateLimit(batch, userId: userId, action: "invite")
         do {
-            try await db.collection("invites").document(code).setData([
-                "ownerId": userId,
-                "ownerName": userName,
-                "createdAt": FieldValue.serverTimestamp(),
-                "expiresAt": Timestamp(date: Date().addingTimeInterval(InviteCode.ttl))
-            ])
+            try await batch.commit()
             errorMessage = nil
         } catch {
-            errorMessage = "招待コードを発行できませんでした: \(error.localizedDescription)"
+            errorMessage = Self.isPermissionDenied(error)
+                ? "続けて発行できません。\(Cooldown.invite)秒ほど待ってからお試しください"
+                : "招待コードを発行できませんでした: \(error.localizedDescription)"
         }
     }
 
@@ -212,7 +234,7 @@ final class FamilyStore: ObservableObject {
         do {
             let invite = try await db.collection("invites").document(code).getDocument()
             guard invite.exists, let ownerId = invite.get("ownerId") as? String else {
-                errorMessage = "招待コードが見つかりません"
+                errorMessage = "招待コードが見つかりません（使用済みか、取り消された可能性があります）"
                 return false
             }
             guard ownerId != userId else {
@@ -223,19 +245,31 @@ final class FamilyStore: ObservableObject {
                 errorMessage = "招待コードの有効期限が切れています"
                 return false
             }
+            let ownerName = invite.get("ownerName") as? String ?? ""
             let docId = InviteCode.sharingDocId(viewerId: userId, ownerId: ownerId)
-            try await db.collection("sharing").document(docId).setData([
+            let shareRef = db.collection("sharing").document(docId)
+            if (try? await shareRef.getDocument().exists) == true {
+                errorMessage = "\(ownerName.isEmpty ? "この人" : ownerName)さんはすでに見守っています"
+                return false
+            }
+            let batch = db.batch()
+            batch.setData([
                 "ownerId": ownerId,
-                "ownerName": invite.get("ownerName") as? String ?? "",
+                "ownerName": ownerName,
                 "viewerId": userId,
                 "viewerName": userName,
                 "inviteCode": code,
                 "createdAt": FieldValue.serverTimestamp()
-            ])
+            ], forDocument: shareRef)
+            batch.deleteDocument(invite.reference) // 使い捨て
+            touchRateLimit(batch, userId: userId, action: "join")
+            try await batch.commit()
             errorMessage = nil
             return true
         } catch {
-            errorMessage = "参加できませんでした: \(error.localizedDescription)"
+            errorMessage = Self.isPermissionDenied(error)
+                ? "参加できませんでした。招待コードが使用済みか、続けて操作しています（\(Cooldown.join)秒ほど待ってからお試しください）"
+                : "参加できませんでした: \(error.localizedDescription)"
             return false
         }
     }

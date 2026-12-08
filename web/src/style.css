@@ -590,3 +590,19 @@ button.loading::after {
   font-weight: 700;
   text-decoration: none;
 }
+
+/* パスワード再設定のリンク風ボタン */
+.forgot-row { margin-top: 4px; text-align: right; }
+.link-btn {
+    background: none;
+    border: none;
+    padding: 4px 0;
+    color: var(--accent);
+    font: inherit;
+    font-size: .9rem;
+    text-decoration: underline;
+    cursor: pointer;
+    box-shadow: none;
+    width: auto;
+}
+.link-btn:hover { color: var(--accent-hover); background: none; transform: none; }
