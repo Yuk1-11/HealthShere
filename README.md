@@ -86,13 +86,17 @@ Webダッシュボードからリアルタイムで確認・共有できる健�
 * 👀 「見守り」カードで自分と家族の最新心拍・状態・経過時間をひと目で確認し、クリックで切り替え
 * 🌗 ライト / ダークモード自動対応、スマホ表示対応、キーボード操作・スクリーンリーダー対応
 * 📶 オフラインでも保存済みデータを表示（Firestore のローカルキャッシュ）、接続状態の表示、エラー時の自動再接続
-* 🧑‍💻 アカウント登録・メール認証・プロフィール・パスワード変更・退会（退会時は心拍・共有・招待もすべて削除）
+* 🧑‍💻 アカウント登録・メール認証・プロフィール・パスワード変更・パスワード再設定メール・退会（退会時は心拍・共有・招待もすべて削除）
 
 ### 🔒 Security
 
 * 🛡️ Firestore Security Rules（値の検証、共有相手だけが読める、記録は改ざん不可）
-* 🧪 ルールのテスト（`tests/firestore.rules.test.js`）と E2E テスト（`e2e/`、Playwright + Emulator）
-* 詳細: [Docs/data-model.md](Docs/data-model.md)
+* 🎟️ 招待コードは 24 時間・使い捨て（ルールで強制）、表示名の偽装も拒否
+* ⏱️ 招待の発行・参加はサーバー側でレート制限（Cloud Functions なしでルールだけで実現）
+* 🔑 パスワード変更・再設定は Firebase Authentication の正式な手順、アカウントの有無を推測させないメッセージ
+* 🧱 Hosting に CSP・HSTS などのセキュリティヘッダー
+* 🧪 ルールのテスト（不正アクセス・権限外の閲覧・レート制限の迂回などを検証）と E2E テスト
+* 詳細: [Docs/security.md](Docs/security.md) / [Docs/data-model.md](Docs/data-model.md)
 
 ---
 
@@ -106,16 +110,20 @@ HealthShare/
 │   ├── src/
 │   │   ├── heart-rate.js   判定・集計ロジック（テスト対象）
 │   │   ├── sharing.js      招待コード・共有
-│   │   ├── dashboard.js / app.js / firebase.js
-│   │   └── *.css
 │   │   ├── data-cleanup.js 退会時の削除・90日より古いデータの削除
-│   └── experimental/       2FA・TLS/Kerberos 風認証の実験コード（本番ビルド対象外）
+│   │   ├── dashboard.js / app.js / firebase.js
+│   │   └── *.css           tokens.css がデザイントークン（iOS の Theme.swift と同じ色）
+│   └── public/             favicon など
 ├── ios/                    iPhone + Apple Watch アプリ（SwiftUI）→ ios/README.md
+│   ├── HealthShare/        iPhone アプリ
+│   ├── HealthShareWatch/   Apple Watch アプリ
+│   ├── Shared/             両方で使う判定ロジック・データ形式・デザイントークン
+│   └── project.yml         XcodeGen の設定（.xcodeproj はここから生成）
 ├── tests/                  Vitest（ロジック・Firestore ルール）
 ├── e2e/                    Playwright の E2E テスト（Emulator 上で登録〜家族共有）
 ├── .github/                CI（GitHub Actions）・Issue / PR テンプレート
-├── Docs/                   設計ドキュメント
-├── firestore.rules         Firestore セキュリティルール
+├── Docs/                   設計ドキュメント（data-model.md / security.md / architecture.md など）
+├── firestore.rules         Firestore セキュリティルール（サーバー側の検証はすべてここ）
 ├── firestore.indexes.json
 ├── firebase.json
 └── vite.config.js
@@ -146,6 +154,7 @@ HealthShare は **Firebase の無料プラン（Spark）だけで動く**よう�
 | 退会時のデータ削除 | Web の退会処理がブラウザから自分のデータを削除 |
 | 古いデータの削除 | 本人の iPhone / Web が 90 日より古い心拍を 1 日 1 回削除 |
 | 入力値の検証 | Firestore Security Rules |
+| レート制限 | ルール + `rateLimits` コレクション（同じバッチで実行時刻の記録を必須にする） |
 
 無料枠の目安（プロジェクト全体・1 日あたり）は、Firestore の書き込み 2 万件・読み取り 5 万件・削除 2 万件、保存容量 1 GiB です。
 家族数人で使う分には十分ですが、Watch の「ライブ計測」は 15 秒に 1 件書き込むので、1 日中つけっぱなしにすると
@@ -196,7 +205,7 @@ GitHub に push すると、GitHub Actions（`.github/workflows/ci.yml`）で同
 
 ## 👨‍👩‍👧 家族共有の使い方
 
-1. 見守られる人がダッシュボードの「招待コードを発行」を押し、表示された 8 文字のコードを伝える
+1. 見守られる人がダッシュボードの「招待コードを発行」を押し、表示された 8 文字のコードを伝える（24 時間有効・1 人につき 1 コード）
 2. 見守る人が自分のアカウントでダッシュボードを開き、「家族の心拍を見る」にコードを入力
 3. 見守る人の画面上部「表示中」で相手を選ぶと心拍が見られ、異常値はバナーと通知で届く
 
@@ -221,8 +230,11 @@ iPhone アプリの「家族」タブでも、同じ招待コードで発行・�
 * [x] 👨‍👩‍👧 iPhone アプリでの家族共有
 * [x] 🧹 古いデータの自動削除（90 日）・退会時のデータ削除
 * [x] 🤖 CI（GitHub Actions）・Issue / PR テンプレート
-* [ ] 🧪 E2E テスト（Playwright + Firebase Emulator）
-* [ ] ⌚ Apple Watch での家族の心拍表示
+* [x] 🧪 E2E テスト（Playwright + Firebase Emulator）
+* [x] ⌚ Apple Watch での家族の心拍表示
+* [x] 🎨 Web / iPhone / Apple Watch のデザイン統一（ライト / ダーク対応）
+* [x] 🛡️ 招待コードの使い捨て・サーバー側レート制限・セキュリティヘッダー
+* [ ] 🧱 Firebase App Check（不正クライアントの遮断）
 
 > ⚠️ HealthShare は医療機器ではありません。異常値の判定は目安です。
 

@@ -62,8 +62,37 @@ service cloud.firestore {
     }
 
     // --------------------------
+    // rateLimits: 操作ごとの最終実行時刻（サーバー時刻）
+    // 招待の発行・参加は、同じバッチでここを request.time に更新しないと通らない。
+    // 前回から一定時間たっていないと更新できないので、連続実行をサーバー側で止められる。
+    // --------------------------
+    function cooldownSeconds(action) {
+      return action == 'invite' ? 10 : 5;
+    }
+
+    function touchedRateLimit(action) {
+      return getAfter(/databases/$(database)/documents/rateLimits/$(request.auth.uid)/actions/$(action)).data.at
+        == request.time;
+    }
+
+    match /rateLimits/{userId}/actions/{action} {
+      allow read: if isUser(userId);
+      allow create: if isUser(userId)
+        && action in ['invite', 'join']
+        && request.resource.data.keys().hasOnly(['at'])
+        && request.resource.data.at == request.time;
+      allow update: if isUser(userId)
+        && request.resource.data.keys().hasOnly(['at'])
+        && request.resource.data.at == request.time
+        && resource.data.at + duration.value(cooldownSeconds(action), 's') <= request.time;
+      // 消して作り直すと制限を回避できるので削除は不可（中身は時刻だけ）
+      allow delete: if false;
+    }
+
+    // --------------------------
     // invites: 共有の招待コード（ドキュメントID = 8文字のコード）
-    // コードを知っている人は 1 件だけ取得できる（一覧はできない）
+    // コードを知っている人は 1 件だけ取得できる（一覧はできない）。
+    // 1 回使うと消える（参加と同じバッチで削除することをルールで強制）。
     // --------------------------
     match /invites/{code} {
       allow get: if signedIn();
@@ -75,12 +104,20 @@ service cloud.firestore {
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.ownerName is string
         && request.resource.data.ownerName.size() <= 254
+        && request.resource.data.createdAt == request.time
         && request.resource.data.expiresAt is timestamp
         && request.resource.data.expiresAt > request.time
-        && request.resource.data.expiresAt <= request.time + duration.value(25, 'h');
+        && request.resource.data.expiresAt <= request.time + duration.value(25, 'h')
+        && touchedRateLimit('invite');
 
       allow update: if false;
-      allow delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+
+      // 発行者は取り消せる。参加者は、このコードで共有を作る同じバッチの中でだけ消せる。
+      allow delete: if signedIn() && (
+        resource.data.ownerId == request.auth.uid
+        || (existsAfter(/databases/$(database)/documents/sharing/$(request.auth.uid + "_" + resource.data.ownerId))
+            && getAfter(/databases/$(database)/documents/sharing/$(request.auth.uid + "_" + resource.data.ownerId)).data.inviteCode == code)
+      );
     }
 
     // --------------------------
@@ -88,6 +125,8 @@ service cloud.firestore {
     // 閲覧者が有効な招待コードを使ったときだけ作成できる
     // --------------------------
     match /sharing/{shareId} {
+      // 自分が閲覧者のドキュメントは、まだ無くても「あるかどうか」を確認できる
+      allow get: if signedIn() && shareId.split('_')[0] == request.auth.uid;
       allow read, delete: if signedIn()
         && (resource.data.ownerId == request.auth.uid || resource.data.viewerId == request.auth.uid);
 
@@ -97,42 +136,27 @@ service cloud.firestore {
         && request.resource.data.viewerId == request.auth.uid
         && request.resource.data.ownerId != request.auth.uid
         && shareId == request.auth.uid + "_" + request.resource.data.ownerId
+        && request.resource.data.viewerName is string
+        && request.resource.data.viewerName.size() <= 254
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.inviteCode is string
         && exists(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode))
-        && get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.ownerId
-             == request.resource.data.ownerId
-        && get(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.expiresAt
-             > request.time;
+        && inviteFor(request.resource.data.inviteCode).ownerId == request.resource.data.ownerId
+        // 表示名は招待コードに書かれた名前と同じでなければならない（なりすまし防止）
+        && inviteFor(request.resource.data.inviteCode).ownerName == request.resource.data.ownerName
+        && inviteFor(request.resource.data.inviteCode).expiresAt > request.time
+        // 招待コードは使い捨て：同じバッチで削除されていること
+        && !existsAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode))
+        && touchedRateLimit('join');
 
       allow update: if false;
     }
 
-    // --------------------------
-    // devices: 登録デバイス
-    // --------------------------
-    match /devices/{deviceId} {
-      allow read, update, delete: if signedIn() && resource.data.userId == request.auth.uid;
-      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+    function inviteFor(code) {
+      return get(/databases/$(database)/documents/invites/$(code)).data;
     }
 
-    // --------------------------
-    // Cloud Functions が管理するコレクション（クライアントは本人分の閲覧のみ）
-    // --------------------------
-    match /security/{userId} {
-      allow read: if isUser(userId);
-      allow write: if false;
-    }
-
-    match /security_logs/{logId} {
-      allow read: if signedIn() && resource.data.userId == request.auth.uid;
-      allow write: if false;
-    }
-
-    match /transaction_signatures/{signatureId} {
-      allow read: if signedIn() && resource.data.userId == request.auth.uid;
-      allow write: if false;
-    }
-
-    // rate_limits / shareRequests / shareGroups などは Admin SDK からのみ
+    // それ以外のコレクションはすべて拒否（Cloud Functions は使っていない）
     match /{document=**} {
       allow read, write: if false;
     }

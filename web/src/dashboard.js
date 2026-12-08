@@ -887,7 +887,7 @@ el.createInviteBtn.addEventListener("click", async () => {
     const { code } = await createInvite(state.user);
     await copyCode(code);
   } catch (e) {
-    showBanner(`招待コードの発行に失敗しました: ${e.message}`, "warning");
+    showBanner(e.message, "warning");
   } finally {
     el.createInviteBtn.disabled = false;
   }
@@ -911,7 +911,7 @@ el.acceptInviteForm.addEventListener("submit", async (e) => {
     showBanner(`${ownerName || "共有相手"}の心拍を見守れるようになりました`, "normal");
     window.scrollTo({ top: 0, behavior: "smooth" });
   } catch (err) {
-    showBanner(err.code === "permission-denied" ? "招待コードが無効か期限切れです" : err.message, "warning");
+    showBanner(err.message, "warning");
   } finally {
     submitBtn.disabled = false;
   }

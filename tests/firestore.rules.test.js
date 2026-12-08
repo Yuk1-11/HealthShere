@@ -71,47 +71,127 @@ describe("heartRates", () => {
 });
 
 describe("invites / sharing", () => {
-  const invite = (ownerId, ttl = 24 * HOUR) => ({
+  const invite = (ownerId, ttl = 24 * HOUR, extra = {}) => ({
     ownerId, ownerName: "Alice", createdAt: serverTimestamp(),
-    expiresAt: Timestamp.fromMillis(Date.now() + ttl)
+    expiresAt: Timestamp.fromMillis(Date.now() + ttl), ...extra
   });
-  const share = (viewerId, ownerId, inviteCode = "AB3D5F7H") => ({
-    ownerId, ownerName: "Alice", viewerId, viewerName: "Bob", inviteCode, createdAt: serverTimestamp()
+  const share = (viewerId, ownerId, inviteCode = "AB3D5F7H", extra = {}) => ({
+    ownerId, ownerName: "Alice", viewerId, viewerName: "Bob", inviteCode, createdAt: serverTimestamp(), ...extra
   });
+  const rate = (db, uid, action) => doc(db, `rateLimits/${uid}/actions/${action}`);
+
+  /** アプリと同じ手順：招待コード + 実行時刻の記録を 1 バッチで書く */
+  const createInviteBatch = (db, uid, code, data = invite(uid)) => {
+    const b = writeBatch(db);
+    b.set(doc(db, `invites/${code}`), data);
+    b.set(rate(db, uid, "invite"), { at: serverTimestamp() });
+    return b.commit();
+  };
+
+  /** アプリと同じ手順：共有を作り、招待コードを消し、実行時刻を記録する */
+  const joinBatch = (db, viewerId, ownerId, code = "AB3D5F7H", { data, deleteInvite = true, touch = true, shareId } = {}) => {
+    const b = writeBatch(db);
+    b.set(doc(db, `sharing/${shareId ?? `${viewerId}_${ownerId}`}`), data ?? share(viewerId, ownerId, code));
+    if (deleteInvite) b.delete(doc(db, `invites/${code}`));
+    if (touch) b.set(rate(db, viewerId, "join"), { at: serverTimestamp() });
+    return b.commit();
+  };
+
+  const seedInvite = (code = "AB3D5F7H", data = invite("alice")) =>
+    seed((db) => setDoc(doc(db, `invites/${code}`), data));
 
   it("招待コードは本人名義・正しい形式・25時間以内の期限でのみ作成できる", async () => {
     const db = as("alice");
-    await assertSucceeds(setDoc(doc(db, "invites/AB3D5F7H"), invite("alice")));
-    await assertFails(setDoc(doc(db, "invites/AB3D5F7J"), invite("bob")));
-    await assertFails(setDoc(doc(db, "invites/abc"), invite("alice")));
-    await assertFails(setDoc(doc(db, "invites/AB3D5F7K"), invite("alice", 48 * HOUR)));
+    await assertSucceeds(createInviteBatch(db, "alice", "AB3D5F7H"));
+    await env.clearFirestore();
+    await assertFails(createInviteBatch(db, "alice", "AB3D5F7J", invite("bob")));
+    await assertFails(createInviteBatch(db, "alice", "abc"));
+    await assertFails(createInviteBatch(db, "alice", "AB3D5F7K", invite("alice", 48 * HOUR)));
+    await assertFails(createInviteBatch(db, "alice", "AB3D5F7L", invite("alice", 24 * HOUR, { extra: 1 })));
+    await assertFails(createInviteBatch(db, "alice", "AB3D5F7M",
+      invite("alice", 24 * HOUR, { createdAt: Timestamp.fromMillis(Date.now() - HOUR) })));
+  });
+
+  it("実行時刻を記録しない招待コードの作成は拒否する（レート制限の迂回防止）", async () => {
+    await assertFails(setDoc(doc(as("alice"), "invites/AB3D5F7H"), invite("alice")));
+  });
+
+  it("招待コードは続けて発行できない（10 秒のクールダウン）", async () => {
+    const db = as("alice");
+    await assertSucceeds(createInviteBatch(db, "alice", "AB3D5F7H"));
+    await assertFails(createInviteBatch(db, "alice", "AB3D5F7J"));
+    // 時間が経てばまた発行できる
+    await seed((s) => setDoc(rate(s, "alice", "invite"), { at: Timestamp.fromMillis(Date.now() - 11_000) }));
+    await assertSucceeds(createInviteBatch(db, "alice", "AB3D5F7J"));
+  });
+
+  it("実行時刻は自分の分だけ・サーバー時刻だけ書け、削除はできない", async () => {
+    const db = as("alice");
+    await assertFails(setDoc(rate(db, "bob", "invite"), { at: serverTimestamp() }));
+    await assertFails(setDoc(rate(db, "alice", "invite"), { at: Timestamp.fromMillis(0) }));
+    await assertFails(setDoc(rate(db, "alice", "other"), { at: serverTimestamp() }));
+    await assertSucceeds(setDoc(rate(db, "alice", "invite"), { at: serverTimestamp() }));
+    await assertFails(deleteDoc(rate(db, "alice", "invite")));
+    await assertFails(getDoc(rate(as("bob"), "alice", "invite")));
   });
 
   it("コードを知っていれば 1 件取得できるが、他人の一覧は取れない", async () => {
-    await seed((db) => setDoc(doc(db, "invites/AB3D5F7H"), invite("alice")));
+    await seedInvite();
     await assertSucceeds(getDoc(doc(as("bob"), "invites/AB3D5F7H")));
+    await assertFails(getDoc(doc(anon(), "invites/AB3D5F7H")));
     await assertSucceeds(getDocs(query(collection(as("alice"), "invites"), where("ownerId", "==", "alice"))));
     await assertFails(getDocs(query(collection(as("bob"), "invites"), where("ownerId", "==", "alice"))));
     await assertFails(getDocs(collection(as("bob"), "invites")));
   });
 
-  it("有効な招待コードがあれば共有を作れる", async () => {
-    await seed((db) => setDoc(doc(db, "invites/AB3D5F7H"), invite("alice")));
-    await assertSucceeds(setDoc(doc(as("bob"), "sharing/bob_alice"), share("bob", "alice")));
+  it("有効な招待コードで共有を作れ、コードはその場で使えなくなる", async () => {
+    await seedInvite();
+    await assertSucceeds(joinBatch(as("bob"), "bob", "alice"));
+    await assertSucceeds(getDoc(doc(as("bob"), "sharing/bob_alice")));
+    // 同じコードは他の人には使えない
+    await assertFails(joinBatch(as("carol"), "carol", "alice"));
   });
 
-  it("コードなし・期限切れ・ID 偽装・他人名義では共有を作れない", async () => {
+  it("招待コードを消さない・実行時刻を記録しない共有作成は拒否する", async () => {
+    await seedInvite();
+    await assertFails(joinBatch(as("bob"), "bob", "alice", "AB3D5F7H", { deleteInvite: false }));
+    await assertFails(joinBatch(as("bob"), "bob", "alice", "AB3D5F7H", { touch: false }));
+    await assertFails(setDoc(doc(as("bob"), "sharing/bob_alice"), share("bob", "alice")));
+  });
+
+  it("他人の招待コードは、共有を作るとき以外は消せない", async () => {
+    await seedInvite();
+    await assertFails(deleteDoc(doc(as("bob"), "invites/AB3D5F7H")));
+    await assertSucceeds(deleteDoc(doc(as("alice"), "invites/AB3D5F7H")));
+  });
+
+  it("コードなし・期限切れ・ID 偽装・他人名義・名前の偽装では共有を作れない", async () => {
     await seed(async (db) => {
       await setDoc(doc(db, "invites/AB3D5F7H"), invite("alice"));
-      await setDoc(doc(db, "invites/EXP1RED2"), { ...invite("alice"), expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+      await setDoc(doc(db, "invites/EXP1RED2"), invite("alice", -1000));
       await setDoc(doc(db, "invites/CAR0LXXX"), invite("carol"));
     });
-    await assertFails(setDoc(doc(as("bob"), "sharing/bob_alice"), share("bob", "alice", "NOTFOUND")));
-    await assertFails(setDoc(doc(as("bob"), "sharing/bob_alice"), share("bob", "alice", "EXP1RED2")));
-    await assertFails(setDoc(doc(as("bob"), "sharing/bob_alice"), share("bob", "alice", "CAR0LXXX")));
-    await assertFails(setDoc(doc(as("bob"), "sharing/x_alice"), share("bob", "alice")));
-    await assertFails(setDoc(doc(as("bob"), "sharing/carol_alice"), share("carol", "alice")));
-    await assertFails(setDoc(doc(as("alice"), "sharing/alice_alice"), share("alice", "alice")));
+    const bob = as("bob");
+    await assertFails(joinBatch(bob, "bob", "alice", "NOTFOUND"));
+    await assertFails(joinBatch(bob, "bob", "alice", "EXP1RED2"));
+    await assertFails(joinBatch(bob, "bob", "alice", "CAR0LXXX"));
+    await assertFails(joinBatch(bob, "bob", "alice", "AB3D5F7H", { shareId: "x_alice" }));
+    await assertFails(joinBatch(bob, "bob", "alice", "AB3D5F7H", { data: share("carol", "alice") , shareId: "carol_alice" }));
+    await assertFails(joinBatch(bob, "bob", "alice", "AB3D5F7H",
+      { data: share("bob", "alice", "AB3D5F7H", { ownerName: "銀行サポート" }) }));
+    await assertFails(joinBatch(bob, "bob", "alice", "AB3D5F7H",
+      { data: share("bob", "alice", "AB3D5F7H", { viewerName: "x".repeat(300) }) }));
+    await assertFails(joinBatch(as("alice"), "alice", "alice", "AB3D5F7H"));
+  });
+
+  it("参加も続けて行えない（5 秒のクールダウン）", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "invites/AB3D5F7H"), invite("alice"));
+      await setDoc(doc(db, "invites/CAR0LXXX"), invite("carol", 24 * HOUR, { ownerName: "Carol" }));
+    });
+    await assertSucceeds(joinBatch(as("bob"), "bob", "alice"));
+    await assertFails(joinBatch(as("bob"), "bob", "carol", "CAR0LXXX",
+      { data: share("bob", "carol", "CAR0LXXX", { ownerName: "Carol" }) }));
   });
 
   it("共有は当事者だけが見られ、どちらからでも解除できる", async () => {
@@ -119,8 +199,75 @@ describe("invites / sharing", () => {
     await assertSucceeds(getDocs(query(collection(as("bob"), "sharing"), where("viewerId", "==", "bob"))));
     await assertSucceeds(getDocs(query(collection(as("alice"), "sharing"), where("ownerId", "==", "alice"))));
     await assertFails(getDoc(doc(as("carol"), "sharing/bob_alice")));
+    await assertFails(getDocs(collection(as("carol"), "sharing")));
     await assertFails(updateDoc(doc(as("bob"), "sharing/bob_alice"), { ownerId: "carol" }));
+    await assertFails(deleteDoc(doc(as("carol"), "sharing/bob_alice")));
     await assertSucceeds(deleteDoc(doc(as("alice"), "sharing/bob_alice")));
+  });
+
+  it("自分が閲覧者の共有は、まだ無くても有無を確認できる（他人の分は不可）", async () => {
+    await assertSucceeds(getDoc(doc(as("bob"), "sharing/bob_alice")));
+    await assertFails(getDoc(doc(as("carol"), "sharing/bob_alice")));
+  });
+
+  it("共有を解除すると、心拍はすぐに読めなくなる", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "heartRates/r1"), reading("alice"));
+      await setDoc(doc(db, "sharing/bob_alice"), share("bob", "alice"));
+    });
+    await assertSucceeds(getDoc(doc(as("bob"), "heartRates/r1")));
+    await assertSucceeds(deleteDoc(doc(as("alice"), "sharing/bob_alice")));
+    await assertFails(getDoc(doc(as("bob"), "heartRates/r1")));
+  });
+});
+
+describe("権限外のアクセス", () => {
+  it("未ログインでは何も読めない", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "heartRates/r1"), reading("alice"));
+      await setDoc(doc(db, "users/alice"), { name: "Alice" });
+      await setDoc(doc(db, "sharing/bob_alice"), { ownerId: "alice", viewerId: "bob" });
+    });
+    const db = anon();
+    await assertFails(getDoc(doc(db, "heartRates/r1")));
+    await assertFails(getDocs(collection(db, "heartRates")));
+    await assertFails(getDoc(doc(db, "users/alice")));
+    await assertFails(getDoc(doc(db, "sharing/bob_alice")));
+  });
+
+  it("絞り込みのない心拍の一覧は取れない（全員分の吸い出し防止）", async () => {
+    await seed((db) => setDoc(doc(db, "heartRates/r1"), reading("alice")));
+    await assertFails(getDocs(collection(as("bob"), "heartRates")));
+    await assertFails(getDocs(collection(as("alice"), "heartRates")));
+  });
+
+  it("見守る側（閲覧者）は相手の心拍を消したり、相手名義で書いたりできない", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "heartRates/r1"), reading("alice"));
+      await setDoc(doc(db, "sharing/bob_alice"), { ownerId: "alice", viewerId: "bob" });
+    });
+    await assertFails(deleteDoc(doc(as("bob"), "heartRates/r1")));
+    await assertFails(setDoc(doc(as("bob"), "heartRates/r2"), reading("alice")));
+  });
+
+  it("共有は一方向：見せている側は閲覧者の心拍を読めない", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "heartRates/b1"), reading("bob"));
+      await setDoc(doc(db, "sharing/bob_alice"), { ownerId: "alice", viewerId: "bob" });
+    });
+    await assertFails(getDoc(doc(as("alice"), "heartRates/b1")));
+  });
+
+  it("自分の心拍の userId を他人に書き換えられない", async () => {
+    await seed((db) => setDoc(doc(db, "heartRates/r1"), reading("alice")));
+    await assertFails(updateDoc(doc(as("alice"), "heartRates/r1"), { userId: "bob" }));
+  });
+
+  it("Cloud Functions 時代の古いコレクションには読み書きできない", async () => {
+    for (const path of ["devices/d1", "security/alice", "security_logs/l1", "transaction_signatures/t1"]) {
+      await assertFails(setDoc(doc(as("alice"), path), { userId: "alice" }));
+      await assertFails(getDoc(doc(as("alice"), path)));
+    }
   });
 });
 

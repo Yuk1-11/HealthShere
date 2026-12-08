@@ -8,6 +8,7 @@ import {
   updateProfile,
   updatePassword,
   deleteUser,
+  sendPasswordResetEmail,
   EmailAuthProvider,
   reauthenticateWithCredential
 } from "firebase/auth";
@@ -24,7 +25,10 @@ import { deleteAllMyData } from "./data-cleanup.js";
 const RATE_LIMITS = {
   REGISTRATION: { maxAttempts: 3, windowMs: 15 * 60 * 1000 },
   LOGIN: { maxAttempts: 5, windowMs: 15 * 60 * 1000 },
-  EMAIL_SEND: { maxAttempts: 3, windowMs: 60 * 60 * 1000 }
+  EMAIL_SEND: { maxAttempts: 3, windowMs: 60 * 60 * 1000 },
+  PASSWORD_CHANGE: { maxAttempts: 5, windowMs: 15 * 60 * 1000 },
+  PASSWORD_RESET: { maxAttempts: 3, windowMs: 60 * 60 * 1000 },
+  ACCOUNT_DELETE: { maxAttempts: 3, windowMs: 15 * 60 * 1000 }
 };
 
 const VALIDATION_RULES = {
@@ -492,7 +496,7 @@ async function handleLogin() {
     const errorMessages = {
       'auth/invalid-credential': 'メールアドレスまたはパスワードが正しくありません',
       'auth/wrong-password': 'メールアドレスまたはパスワードが正しくありません',
-      'auth/user-not-found': 'このメールアドレスは登録されていません',
+      'auth/user-not-found': 'メールアドレスまたはパスワードが正しくありません',
       'auth/too-many-requests': '試行が多すぎます。しばらく待ってからお試しください'
     };
     const message = errorMessages[error.code] || `ログイン失敗：${error.message}`;
@@ -501,6 +505,32 @@ async function handleLogin() {
     loginBtn.disabled = false;
     loginBtn.textContent = "ログイン";
   }
+}
+
+/** パスワード再設定メールを送る（Firebase Authentication の正式な再設定フロー） */
+async function handleResetPassword() {
+  const { emailInput } = domElements;
+  const email = emailInput.value.trim();
+  if (!email || !isValidEmail(email)) {
+    setInputValidity(emailInput, false, "再設定メールを送るメールアドレスを入力してください");
+    emailInput.focus();
+    return;
+  }
+  const rateLimitResult = rateLimiter.check(`reset:${email}`, RATE_LIMITS.PASSWORD_RESET);
+  if (!rateLimitResult.allowed) {
+    showToast(`送信が多すぎます。${rateLimitResult.retryAfter}分後にもう一度お試しください。`, 'warning');
+    return;
+  }
+  try {
+    await sendPasswordResetEmail(auth, email);
+  } catch (error) {
+    if (error.code === 'auth/too-many-requests' || error.code === 'auth/network-request-failed') {
+      showToast("送信できませんでした。しばらく待ってからお試しください。", 'error');
+      return;
+    }
+    // 登録の有無を外から推測されないよう、それ以外のエラーでも同じ案内を出す
+  }
+  showToast("登録済みのメールアドレスであれば、再設定用のメールを送りました。", 'info', 6000);
 }
 
 async function handleLogout() {
@@ -599,9 +629,20 @@ async function handleChangePassword() {
     return;
   }
 
+  if (currentPwd === newPwd) {
+    showToast("新しいパスワードは現在のものと別にしてください", 'warning');
+    return;
+  }
+
   const passwordValidation = validatePasswordStrength(newPwd);
   if (!passwordValidation.isValid) {
     showToast("パスワードの設定が不適切です：" + passwordValidation.errors.join("、"), 'warning');
+    return;
+  }
+
+  const rateLimitResult = rateLimiter.check(`pwchange:${user.uid}`, RATE_LIMITS.PASSWORD_CHANGE);
+  if (!rateLimitResult.allowed) {
+    showToast(`試行が多すぎます。${rateLimitResult.retryAfter}分後にもう一度お試しください。`, 'warning');
     return;
   }
 
@@ -617,7 +658,14 @@ async function handleChangePassword() {
     newPassword.value = '';
     showToast("パスワードを変更しました。", 'success');
   } catch (error) {
-    showToast(`パスワード変更に失敗しました。現在のパスワードが正しいか確認してください。`, 'error');
+    const messages = {
+      'auth/invalid-credential': '現在のパスワードが正しくありません',
+      'auth/wrong-password': '現在のパスワードが正しくありません',
+      'auth/weak-password': '新しいパスワードが弱すぎます',
+      'auth/too-many-requests': '試行が多すぎます。しばらく待ってからお試しください',
+      'auth/network-request-failed': '通信できませんでした。接続を確認してください'
+    };
+    showToast(messages[error.code] || 'パスワードを変更できませんでした。もう一度お試しください。', 'error');
   } finally {
     changePasswordBtn.disabled = false;
     changePasswordBtn.textContent = "🔑 パスワードを変更";
@@ -634,6 +682,12 @@ async function handleDeleteAccount() {
   const reauthConfirmed = confirm("セキュリティのため、再度ログインする必要があります。続けますか？");
   if (!reauthConfirmed) return;
 
+  const rateLimitResult = rateLimiter.check(`delete:${user.uid}`, RATE_LIMITS.ACCOUNT_DELETE);
+  if (!rateLimitResult.allowed) {
+    showToast(`試行が多すぎます。${rateLimitResult.retryAfter}分後にもう一度お試しください。`, 'warning');
+    return;
+  }
+
   try {
     const email = user.email;
     const password = prompt("確認のため、現在のパスワードを入力してください：");
@@ -646,8 +700,12 @@ async function handleDeleteAccount() {
     await reauthenticateWithCredential(user, EmailAuthProvider.credential(email, password));
     // 認証情報を消すとルールで削除できなくなるので、先に心拍・共有・招待・プロフィールを削除する
     // （無料プランでは Cloud Functions が使えないため、ブラウザから本人の分を消す）
-    showToast("データを削除しています…", 'info');
-    await deleteAllMyData(user.uid);
+    showToast("データを削除しています…（件数が多いと数分かかります。このページを閉じないでください）", 'info', 8000);
+    await deleteAllMyData(user.uid, {
+      onProgress: (n) => showToast(`心拍データを ${n.toLocaleString()} 件削除しました…`, 'info', 4000)
+    });
+    // 削除に時間がかかると「最近ログインした」扱いが切れるので、直前にもう一度確認する
+    await reauthenticateWithCredential(user, EmailAuthProvider.credential(email, password));
     await deleteUser(user);
 
     showToast("アカウントが削除されました。", 'success');
@@ -675,6 +733,7 @@ document.addEventListener("DOMContentLoaded", () => {
   domElements.logoutBtn?.addEventListener("click", handleLogout);
   domElements.saveProfileBtn?.addEventListener("click", handleSaveProfile);
   domElements.changePasswordBtn?.addEventListener("click", handleChangePassword);
+  document.getElementById("resetPasswordBtn")?.addEventListener("click", handleResetPassword);
   domElements.deleteAccountBtn?.addEventListener("click", handleDeleteAccount);
 
   domElements.changeImageBtn?.addEventListener("click", () => {
