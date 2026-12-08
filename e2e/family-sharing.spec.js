@@ -88,7 +88,7 @@ test("心拍の表示と、招待コードによる家族共有", async ({ brows
 
   // --- アリス: 招待コードを発行 ---
   await alicePage.locator("#createInviteBtn").click();
-  const codeEl = alicePage.locator("#inviteList code, #inviteList .invite-code").first();
+  const codeEl = alicePage.locator("#inviteList .invite-code").first();
   await expect(codeEl).toBeVisible();
   const code = (await codeEl.textContent()).trim();
   expect(code).toMatch(/^[A-Z0-9]{4}-?[A-Z0-9]{4}$/);
@@ -98,7 +98,7 @@ test("心拍の表示と、招待コードによる家族共有", async ({ brows
   const bobPage = await bobCtx.newPage();
   await register(bobPage, request, bob);
   await login(bobPage, bob.email);
-  await expect(bobPage.locator("#personSelect option")).toHaveCount(1);
+  await expect(bobPage.locator("#peopleList .person-card")).toHaveCount(1);
 
   // 間違ったコードは拒否される
   await bobPage.locator("#inviteCodeInput").fill("ZZZZ-ZZZZ");
@@ -110,11 +110,17 @@ test("心拍の表示と、招待コードによる家族共有", async ({ brows
   await expect(bobPage.locator("#alertText")).toContainText("見守れるようになりました");
 
   // ボブはアリスの心拍を見られる
-  await expect(bobPage.locator("#personSelect option")).toHaveCount(2);
+  await expect(bobPage.locator("#peopleList .person-card")).toHaveCount(2);
+  await expect(bobPage.locator("#viewingName")).toHaveText(alice.name);
   await expect(bobPage.locator("#currentHeartRate")).toHaveText(aliceBpm);
   await expect(bobPage.locator("#watchingList")).toContainText(alice.name);
   // 他人のデータにはテストデータ追加ボタンを出さない
   await expect(bobPage.locator("#testDataBtn")).toBeHidden();
+
+  // カードで自分の表示に戻せる
+  await bobPage.locator("#peopleList .person-card").first().click();
+  await expect(bobPage.locator("#viewingName")).toHaveText("自分");
+  await expect(bobPage.locator("#currentHeartRate")).toHaveText("--");
 
   // アリス側には見守る人としてボブが表示される
   await expect(alicePage.locator("#viewerList")).toContainText(bob.name);
@@ -122,9 +128,29 @@ test("心拍の表示と、招待コードによる家族共有", async ({ brows
   // --- アリスが共有を解除するとボブの一覧から消える ---
   alicePage.once("dialog", (dialog) => dialog.accept());
   await alicePage.locator("#viewerList button").first().click();
-  await expect(bobPage.locator("#personSelect option")).toHaveCount(1);
+  await expect(alicePage.locator("#toast")).toContainText("共有を解除しました");
+  await expect(bobPage.locator("#peopleList .person-card")).toHaveCount(1);
   await expect(bobPage.locator("#watchingList")).not.toContainText(alice.name);
 
   await aliceCtx.close();
   await bobCtx.close();
+});
+
+test("期間の切り替えは再読み込み後も保たれる", async ({ page, request }) => {
+  const carol = { email: uniqueEmail("carol"), name: "キャロル" };
+  await register(page, request, carol);
+  await login(page, carol.email);
+  await expect(page.locator('#timeRange [data-range="24h"]')).toHaveAttribute("aria-checked", "true");
+  await page.locator('#timeRange [data-range="7d"]').click();
+  await expect(page.locator('#timeRange [data-range="7d"]')).toHaveAttribute("aria-checked", "true");
+  await page.reload();
+  await expect(page.locator('#timeRange [data-range="7d"]')).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator("#connStatus")).toHaveAttribute("data-state", "online");
+
+  // オフラインになると表示が変わり、戻ると復帰する
+  await page.context().setOffline(true);
+  await expect(page.locator("#connStatus")).toHaveAttribute("data-state", "offline");
+  await expect(page.locator("#connStatus")).toContainText("オフライン");
+  await page.context().setOffline(false);
+  await expect(page.locator("#connStatus")).toHaveAttribute("data-state", "online");
 });

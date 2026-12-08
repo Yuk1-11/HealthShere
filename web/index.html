@@ -3,7 +3,9 @@
     <head>
       <meta charset="UTF-8">
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <meta name="color-scheme" content="light dark">
       <title>HealthShare</title>
+      <link rel="icon" href="./favicon.svg" type="image/svg+xml">
       <link rel="stylesheet" href="./src/style.css">
     </head>
 
@@ -12,6 +14,11 @@
       <div class="auth-section">
         <h1>❤️ HealthShare</h1>
         
+        <div id="signedInPanel" class="signed-in-panel" hidden>
+          <p><span id="signedInName"></span> としてログイン中です</p>
+          <a href="dashboard.html" class="btn-primary dashboard-link">心拍ダッシュボードを開く</a>
+        </div>
+
         <div class="form-group">
           <label for="emailInput">📧 メールアドレス</label>
           <input id="emailInput" type="email" placeholder="example@healthshare.com" autocomplete="email">
@@ -41,7 +48,7 @@
         
         <div class="profile-card">
           <div class="profile-image-section">
-            <img id="profileImagePreview" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='50' fill='%23667eea'/%3E%3Ctext x='50' y='50' text-anchor='middle' dy='.3em' fill='white' font-size='40'%3E👤%3C/text%3E%3C/svg%3E" alt="プロフィール画像" class="profile-image">
+            <img id="profileImagePreview" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='50' fill='%230f766e'/%3E%3Ctext x='50' y='50' text-anchor='middle' dy='.3em' fill='white' font-size='40'%3E👤%3C/text%3E%3C/svg%3E" alt="プロフィール画像" class="profile-image">
             <input type="file" id="profileImageInput" accept="image/*" style="display: none;">
             <button id="changeImageBtn" type="button">📷 画像を変更</button>
           </div>

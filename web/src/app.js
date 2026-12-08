@@ -517,6 +517,13 @@ function setupAuthStateListener() {
     const { loginBtn, logoutBtn, registerBtn, profileSection, emailInput, nameInput,
       profileNameInput, profileBioInput } = domElements;
 
+    // ログイン中は入力欄の代わりに「ダッシュボードを開く」を出す
+    const formGroups = document.querySelectorAll(".auth-section .form-group");
+    const signedInPanel = document.getElementById("signedInPanel");
+    formGroups.forEach((g) => { g.hidden = Boolean(user); });
+    signedInPanel.hidden = !user;
+    if (user) document.getElementById("signedInName").textContent = user.displayName || user.email || "";
+
     if (user) {
       logoutBtn.style.display = "block";
       loginBtn.style.display = "none";

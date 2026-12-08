@@ -1,0 +1,84 @@
+/* ============================================
+   デザイントークン（ログイン画面・ダッシュボード共通）
+   ライト / ダーク は OS の設定に合わせて自動で切り替わる
+   ============================================ */
+:root {
+    color-scheme: light dark;
+
+    --font-sans: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN",
+                 "Noto Sans JP", "Segoe UI", Meiryo, system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+    /* 面 */
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --surface-2: #f1f3f6;
+    --border: #e4e7ec;
+    --border-strong: #cfd4dc;
+
+    /* 文字 */
+    --text: #15181e;
+    --text-secondary: #3d4450;
+    --text-muted: #6b7380;
+
+    /* アクセント（操作色）と心臓のアイコン */
+    --accent: #0f766e;
+    --accent-hover: #0b5f58;
+    --accent-soft: #ccfbf1;
+    --on-accent: #ffffff;
+    --heart: #e5484d;
+
+    /* 状態（色だけでなく文字ラベルも必ず併記する） */
+    --ok: #16a34a;
+    --ok-soft: #dcfce7;
+    --ok-text: #166534;
+    --warn: #d97706;
+    --warn-soft: #fef3c7;
+    --warn-text: #92400e;
+    --danger: #dc2626;
+    --danger-soft: #fee2e2;
+    --danger-text: #991b1b;
+
+    --shadow-sm: 0 1px 2px rgba(16, 24, 40, .05);
+    --shadow-md: 0 4px 12px rgba(16, 24, 40, .08);
+    --shadow-lg: 0 12px 32px rgba(16, 24, 40, .16);
+
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --max-width: 1120px;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #0f1115;
+        --surface: #171a21;
+        --surface-2: #1f232c;
+        --border: #2a2f3a;
+        --border-strong: #3a404d;
+
+        --text: #eef0f4;
+        --text-secondary: #c3c8d2;
+        --text-muted: #8d95a3;
+
+        --accent: #2dd4bf;
+        --accent-hover: #5eead4;
+        --accent-soft: rgba(45, 212, 191, .16);
+        --on-accent: #04201d;
+        --heart: #ff6369;
+
+        --ok: #22c55e;
+        --ok-soft: rgba(34, 197, 94, .16);
+        --ok-text: #86efac;
+        --warn: #f59e0b;
+        --warn-soft: rgba(245, 158, 11, .16);
+        --warn-text: #fcd34d;
+        --danger: #ef4444;
+        --danger-soft: rgba(239, 68, 68, .18);
+        --danger-text: #fca5a5;
+
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
+        --shadow-md: 0 4px 12px rgba(0, 0, 0, .45);
+        --shadow-lg: 0 12px 32px rgba(0, 0, 0, .55);
+    }
+}

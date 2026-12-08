@@ -151,3 +151,32 @@ export function retentionCutoff(now = new Date(), days = RETENTION_DAYS) {
 export function shouldRunDaily(lastRunMs, now = Date.now()) {
   return !lastRunMs || now - lastRunMs >= DAY_MS;
 }
+
+/** 「たった今」「5分前」「3時間前」「2日前」のような相対時刻 */
+export function formatRelativeTime(date, now = new Date()) {
+  if (!date) return "--";
+  const sec = Math.max(0, Math.round((now - date) / 1000));
+  if (sec < 60) return "たった今";
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}分前`;
+  const hours = Math.floor(min / 60);
+  if (hours < 24) return `${hours}時間前`;
+  return `${Math.floor(hours / 24)}日前`;
+}
+
+/** 購読エラー後に再接続するまでの待ち時間（指数バックオフ、上限 60 秒） */
+export function retryDelayMs(attempt, { baseMs = 1000, maxMs = 60_000, jitter = Math.random } = {}) {
+  const exp = Math.min(maxMs, baseMs * 2 ** Math.max(0, attempt));
+  return Math.round(exp * (0.75 + 0.5 * jitter()));
+}
+
+/** 再試行しても直らないエラー（権限・認証）かどうか */
+export function isPermanentError(error) {
+  return ["permission-denied", "unauthenticated", "invalid-argument"].includes(error?.code);
+}
+
+/** 入力途中の招待コードを「ABCD-EFGH」の形に整える（読み間違えやすい文字は除く） */
+export function formatInviteCodeInput(input) {
+  const code = normalizeInviteCode(input).replace(/[^A-HJ-NP-Z2-9]/g, "").slice(0, 8);
+  return code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
+}
