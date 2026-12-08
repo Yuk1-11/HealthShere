@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  web:
+    name: テスト・ビルド・ルールテスト
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Firestore ルールのテスト（Emulator）
+        run: npx -y firebase-tools@latest emulators:exec --project demo-healthshare --only firestore "npx vitest run tests/firestore.rules.test.js"
+      - name: Playwright のブラウザをインストール
+        run: npx playwright install --with-deps chromium
+      - name: E2E テスト（Playwright + Emulator）
+        run: npx -y firebase-tools@latest emulators:exec --project demo-healthshare --only auth,firestore "npx playwright test"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

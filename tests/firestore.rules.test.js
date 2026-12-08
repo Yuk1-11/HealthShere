@@ -9,7 +9,7 @@ import {
 } from "@firebase/rules-unit-testing";
 import {
   doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, getDocs,
-  Timestamp, serverTimestamp
+  Timestamp, serverTimestamp, orderBy, writeBatch
 } from "firebase/firestore";
 
 let env;
@@ -135,5 +135,40 @@ describe("users / その他", () => {
   it("管理用コレクションには書けない", async () => {
     await assertFails(setDoc(doc(as("alice"), "rate_limits/x"), { a: 1 }));
     await assertFails(setDoc(doc(as("alice"), "security/alice"), { a: 1 }));
+  });
+});
+
+describe("データの掃除（Cloud Functions なしで本人が行う）", () => {
+  it("本人は古い心拍をクエリして一括削除できる", async () => {
+    const old = Timestamp.fromMillis(Date.now() - 100 * 24 * HOUR);
+    await seed(async (db) => {
+      await setDoc(doc(db, "heartRates/old1"), reading("alice", 70, { timestamp: old }));
+      await setDoc(doc(db, "heartRates/new1"), reading("alice"));
+    });
+    const db = as("alice");
+    const cutoff = Timestamp.fromMillis(Date.now() - 90 * 24 * HOUR);
+    const snap = await assertSucceeds(getDocs(query(collection(db, "heartRates"),
+      where("userId", "==", "alice"), where("timestamp", "<", cutoff), orderBy("timestamp", "desc"))));
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await assertSucceeds(batch.commit());
+    await assertSucceeds(getDoc(doc(db, "heartRates/new1")));
+  });
+
+  it("退会時に自分の招待・共有（両方向）を一覧して削除できる", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "invites/ABCDEFGH"), { ownerId: "alice", ownerName: "A", expiresAt: Timestamp.fromMillis(Date.now() + HOUR) });
+      await setDoc(doc(db, "sharing/bob_alice"), { ownerId: "alice", viewerId: "bob" });
+      await setDoc(doc(db, "sharing/alice_carol"), { ownerId: "carol", viewerId: "alice" });
+    });
+    const db = as("alice");
+    for (const q of [
+      query(collection(db, "invites"), where("ownerId", "==", "alice")),
+      query(collection(db, "sharing"), where("ownerId", "==", "alice")),
+      query(collection(db, "sharing"), where("viewerId", "==", "alice"))
+    ]) {
+      const snap = await assertSucceeds(getDocs(q));
+      for (const d of snap.docs) await assertSucceeds(deleteDoc(d.ref));
+    }
   });
 });

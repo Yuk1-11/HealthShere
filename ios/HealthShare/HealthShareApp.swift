@@ -7,6 +7,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         FirebaseBootstrap.configure()
+        AlertNotifier.shared.activate()
+        // バックグラウンド更新の登録は起動処理の中で行う必要がある
+        BackgroundRefresh.register()
         // HealthKit のバックグラウンド配信は起動直後に observer を登録しておく必要がある
         MonitorStore.shared.startIfPossible()
         return true
@@ -23,10 +26,17 @@ struct HealthShareApp: App {
             RootView()
                 .environmentObject(MonitorStore.shared)
                 .environmentObject(MonitorStore.shared.auth)
+                .environmentObject(MonitorStore.shared.family)
+                .environmentObject(AlertNotifier.shared)
         }
         .onChange(of: scenePhase) { phase in
-            if phase == .active {
-                MonitorStore.shared.syncNow()
+            switch phase {
+            case .active:
+                MonitorStore.shared.appDidBecomeActive()
+            case .background:
+                BackgroundRefresh.schedule()
+            default:
+                break
             }
         }
     }

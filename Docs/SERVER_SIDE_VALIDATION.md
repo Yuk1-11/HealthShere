@@ -1,5 +1,7 @@
 # HealthShare サーバーサイド検証実装ガイド
 
+> ⚠️ 旧設計です。Cloud Functions は Firebase の有料プラン（Blaze）が必要なため使用をやめ、`functions/` は削除しました。現在の検証は `firestore.rules`、データ構造は [data-model.md](data-model.md) を参照してください。
+
 ## 概要
 
 このドキュメントでは、HealthShare プロジェクトに実装されたサーバーサイド検証機能について説明します。

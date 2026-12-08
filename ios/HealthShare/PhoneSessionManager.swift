@@ -4,7 +4,9 @@ import WatchConnectivity
 /// Apple Watch アプリからのライブ心拍を受け取り、ログイン状態を Watch に伝える
 final class PhoneSessionManager: NSObject, WCSessionDelegate {
     var onLiveHeartRate: ((LiveHeartRate) -> Void)?
-    private var pendingContext: [String: Any]?
+    /// applicationContext は丸ごと置き換わるので、送る内容をまとめて持っておく
+    private var context: [String: Any] = [:]
+    private var lastFamily: [FamilyMemberSnapshot]?
 
     func activate() {
         guard WCSession.isSupported() else { return }
@@ -14,27 +16,49 @@ final class PhoneSessionManager: NSObject, WCSessionDelegate {
     }
 
     func updateSignInState(signedIn: Bool, userName: String) {
-        let context: [String: Any] = [
-            WatchKeys.phoneSignedIn: signedIn,
-            WatchKeys.phoneUserName: userName
-        ]
-        guard WCSession.isSupported(), WCSession.default.activationState == .activated else {
-            pendingContext = context
-            return
+        context[WatchKeys.phoneSignedIn] = signedIn
+        context[WatchKeys.phoneUserName] = userName
+        if !signedIn {
+            context[WatchKeys.family] = []
+            lastFamily = []
         }
-        try? WCSession.default.updateApplicationContext(context)
+        pushContext()
+    }
+
+    /// 見守っている家族の最新心拍を Apple Watch に伝える（変化があったときだけ）
+    func updateFamily(_ members: [FamilyMemberSnapshot]) {
+        guard members != lastFamily else { return }
+        lastFamily = members
+        context[WatchKeys.family] = FamilyMemberSnapshot.encode(members)
+        context[WatchKeys.familyUpdatedAt] = Date().timeIntervalSince1970
+        pushContext()
+    }
+
+    private func pushContext() {
+        guard WCSession.isSupported(), WCSession.default.activationState == .activated,
+              !context.isEmpty else { return }
+        // ペアリングされた Watch にアプリが無いときは送らない
+        guard WCSession.default.isPaired, WCSession.default.isWatchAppInstalled else { return }
+        do {
+            try WCSession.default.updateApplicationContext(context)
+        } catch {
+            print("applicationContext の送信に失敗:", error)
+        }
     }
 
     // MARK: - WCSessionDelegate
 
     func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
-        if state == .activated, let context = pendingContext {
-            try? session.updateApplicationContext(context)
-            pendingContext = nil
-        }
+        guard state == .activated else { return }
+        DispatchQueue.main.async { self.pushContext() }
     }
 
     func sessionDidBecomeInactive(_ session: WCSession) {}
+
+    func sessionWatchStateDidChange(_ session: WCSession) {
+        // Watch アプリがインストールされたら最新の状態を送り直す
+        DispatchQueue.main.async { self.pushContext() }
+    }
 
     func sessionDidDeactivate(_ session: WCSession) {
         // 別の Apple Watch に切り替えたときは再アクティベートする

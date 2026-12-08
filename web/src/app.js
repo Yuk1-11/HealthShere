@@ -14,9 +14,9 @@ import {
 import {
   doc,
   setDoc,
-  getDoc,
-  deleteDoc
+  getDoc
 } from "firebase/firestore";
+import { deleteAllMyData } from "./data-cleanup.js";
 
 // ============================================
 // 定数定義
@@ -637,8 +637,10 @@ async function handleDeleteAccount() {
     }
 
     await reauthenticateWithCredential(user, EmailAuthProvider.credential(email, password));
-    // 認証情報を消す前に Firestore 上のプロフィールを削除（心拍データは Cloud Functions で削除）
-    await deleteDoc(doc(db, "users", user.uid)).catch(() => {});
+    // 認証情報を消すとルールで削除できなくなるので、先に心拍・共有・招待・プロフィールを削除する
+    // （無料プランでは Cloud Functions が使えないため、ブラウザから本人の分を消す）
+    showToast("データを削除しています…", 'info');
+    await deleteAllMyData(user.uid);
     await deleteUser(user);
 
     showToast("アカウントが削除されました。", 'success');

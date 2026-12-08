@@ -137,3 +137,17 @@ function cryptoRandom(n) {
 export function sharingDocId(viewerId, ownerId) {
   return `${viewerId}_${ownerId}`;
 }
+
+/** 心拍データの保存期間（これより古いものは本人の端末が削除する）。iOS 側と揃えること */
+export const RETENTION_DAYS = 90;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** これより古い心拍データは削除対象 */
+export function retentionCutoff(now = new Date(), days = RETENTION_DAYS) {
+  return new Date(now.getTime() - days * DAY_MS);
+}
+
+/** 最後の実行から 1 日以上経っていれば true */
+export function shouldRunDaily(lastRunMs, now = Date.now()) {
+  return !lastRunMs || now - lastRunMs >= DAY_MS;
+}

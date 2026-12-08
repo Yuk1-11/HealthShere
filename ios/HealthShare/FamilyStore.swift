@@ -1,0 +1,277 @@
+import Foundation
+import FirebaseFirestore
+
+/// 見守っている人
+struct WatchedPerson: Identifiable, Equatable {
+    let id: String          // 心拍の持ち主の UID
+    var sharingId: String
+    var name: String
+    var latest: LatestReading?
+
+    var status: HeartRateStatus? { latest.map { HeartRateStatus(bpm: $0.bpm) } }
+
+    /// 30 分以上データが届いていない（Web と同じ基準）
+    var isStale: Bool {
+        guard let latest else { return true }
+        return Date().timeIntervalSince(latest.date) > 30 * 60
+    }
+}
+
+struct LatestReading: Equatable {
+    let id: String
+    let bpm: Int
+    let date: Date
+
+    init?(_ doc: DocumentSnapshot) {
+        guard let bpm = (doc.get("heartRate") as? NSNumber)?.intValue,
+              let ts = doc.get("timestamp") as? Timestamp else { return nil }
+        self.id = doc.documentID
+        self.bpm = bpm
+        self.date = ts.dateValue()
+    }
+}
+
+/// 自分の心拍を見ている人
+struct Viewer: Identifiable, Equatable {
+    let id: String          // sharing ドキュメント ID
+    let name: String
+}
+
+/// 発行中の招待コード
+struct Invite: Identifiable, Equatable {
+    let id: String          // コード
+    let expiresAt: Date
+}
+
+/// 家族共有（招待コード方式）。Web 版の web/src/sharing.js と同じデータを扱う。
+@MainActor
+final class FamilyStore: ObservableObject {
+    @Published private(set) var watching: [WatchedPerson] = []
+    @Published private(set) var viewers: [Viewer] = []
+    @Published private(set) var invites: [Invite] = []
+    @Published var errorMessage: String?
+
+    private var db: Firestore { Firestore.firestore() }
+    private var listeners: [ListenerRegistration] = []
+    private var readingListeners: [String: ListenerRegistration] = [:]
+    private var userId: String?
+    private var userName = ""
+
+    // MARK: - 購読
+
+    func start(userId: String, userName: String) {
+        guard self.userId != userId else { return }
+        stop()
+        self.userId = userId
+        self.userName = String(userName.prefix(254))
+
+        listeners.append(
+            db.collection("sharing").whereField("viewerId", isEqualTo: userId)
+                .addSnapshotListener { [weak self] snap, error in
+                    Task { @MainActor in self?.applyWatching(snap, error) }
+                }
+        )
+        listeners.append(
+            db.collection("sharing").whereField("ownerId", isEqualTo: userId)
+                .addSnapshotListener { [weak self] snap, error in
+                    Task { @MainActor in self?.applyViewers(snap, error) }
+                }
+        )
+        listeners.append(
+            db.collection("invites").whereField("ownerId", isEqualTo: userId)
+                .addSnapshotListener { [weak self] snap, error in
+                    Task { @MainActor in self?.applyInvites(snap, error) }
+                }
+        )
+    }
+
+    func stop() {
+        listeners.forEach { $0.remove() }
+        listeners.removeAll()
+        readingListeners.values.forEach { $0.remove() }
+        readingListeners.removeAll()
+        watching = []
+        viewers = []
+        invites = []
+        userId = nil
+    }
+
+    private func applyWatching(_ snap: QuerySnapshot?, _ error: Error?) {
+        guard let snap else {
+            if let error { errorMessage = "共有の取得に失敗しました: \(error.localizedDescription)" }
+            return
+        }
+        let shares: [(sharingId: String, ownerId: String, name: String)] = snap.documents.compactMap { doc in
+            guard let ownerId = doc.get("ownerId") as? String else { return nil }
+            let name = (doc.get("ownerName") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "共有相手"
+            return (sharingId: doc.documentID, ownerId: ownerId, name: name)
+        }
+        let ids = Set(shares.map(\.ownerId))
+
+        // 共有が外れた人の購読をやめる
+        for (uid, listener) in readingListeners where !ids.contains(uid) {
+            listener.remove()
+            readingListeners[uid] = nil
+        }
+
+        watching = shares.map { share in
+            var person = watching.first { $0.id == share.ownerId }
+                ?? WatchedPerson(id: share.ownerId, sharingId: share.sharingId, name: share.name, latest: nil)
+            person.sharingId = share.sharingId
+            person.name = share.name
+            return person
+        }
+        .sorted { $0.name < $1.name }
+
+        for uid in ids where readingListeners[uid] == nil {
+            listenLatest(ownerId: uid)
+        }
+    }
+
+    private func listenLatest(ownerId: String) {
+        readingListeners[ownerId] = latestQuery(ownerId: ownerId)
+            .addSnapshotListener { [weak self] snap, error in
+                Task { @MainActor in self?.applyLatest(ownerId: ownerId, snap, error) }
+            }
+    }
+
+    private func latestQuery(ownerId: String) -> Query {
+        db.collection("heartRates")
+            .whereField("userId", isEqualTo: ownerId)
+            .order(by: "timestamp", descending: true)
+            .limit(to: 1)
+    }
+
+    private func applyLatest(ownerId: String, _ snap: QuerySnapshot?, _ error: Error?) {
+        if let error {
+            print("心拍の購読エラー:", ownerId, error.localizedDescription)
+            return
+        }
+        guard let doc = snap?.documents.first, let reading = LatestReading(doc),
+              let index = watching.firstIndex(where: { $0.id == ownerId }) else { return }
+        watching[index].latest = reading
+        AlertNotifier.shared.notifyIfNeeded(
+            ownerId: ownerId, name: watching[index].name,
+            readingId: reading.id, bpm: reading.bpm, date: reading.date
+        )
+    }
+
+    private func applyViewers(_ snap: QuerySnapshot?, _ error: Error?) {
+        guard let snap else { return }
+        viewers = snap.documents.map { doc in
+            let name = (doc.get("viewerName") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "（名前未設定）"
+            return Viewer(id: doc.documentID, name: name)
+        }
+    }
+
+    private func applyInvites(_ snap: QuerySnapshot?, _ error: Error?) {
+        guard let snap else { return }
+        let now = Date()
+        invites = snap.documents.compactMap { doc in
+            guard let expires = (doc.get("expiresAt") as? Timestamp)?.dateValue(), expires > now else { return nil }
+            return Invite(id: doc.documentID, expiresAt: expires)
+        }
+        .sorted { $0.expiresAt > $1.expiresAt }
+    }
+
+    // MARK: - 操作
+
+    /// 招待コードを発行する（24 時間有効）
+    func createInvite() async {
+        guard let userId else { return }
+        let code = InviteCode.generate()
+        do {
+            try await db.collection("invites").document(code).setData([
+                "ownerId": userId,
+                "ownerName": userName,
+                "createdAt": FieldValue.serverTimestamp(),
+                "expiresAt": Timestamp(date: Date().addingTimeInterval(InviteCode.ttl))
+            ])
+            errorMessage = nil
+        } catch {
+            errorMessage = "招待コードを発行できませんでした: \(error.localizedDescription)"
+        }
+    }
+
+    func deleteInvite(_ invite: Invite) async {
+        do {
+            try await db.collection("invites").document(invite.id).delete()
+        } catch {
+            errorMessage = "招待コードを取り消せませんでした: \(error.localizedDescription)"
+        }
+    }
+
+    /// 招待コードを使って相手の心拍を見られるようにする。成功したら true
+    func acceptInvite(_ rawCode: String) async -> Bool {
+        guard let userId else { return false }
+        let code = InviteCode.normalize(rawCode)
+        guard InviteCode.isValid(code) else {
+            errorMessage = "招待コードは8文字の英数字です"
+            return false
+        }
+        do {
+            let invite = try await db.collection("invites").document(code).getDocument()
+            guard invite.exists, let ownerId = invite.get("ownerId") as? String else {
+                errorMessage = "招待コードが見つかりません"
+                return false
+            }
+            guard ownerId != userId else {
+                errorMessage = "自分の招待コードは使えません"
+                return false
+            }
+            guard let expires = (invite.get("expiresAt") as? Timestamp)?.dateValue(), expires > Date() else {
+                errorMessage = "招待コードの有効期限が切れています"
+                return false
+            }
+            let docId = InviteCode.sharingDocId(viewerId: userId, ownerId: ownerId)
+            try await db.collection("sharing").document(docId).setData([
+                "ownerId": ownerId,
+                "ownerName": invite.get("ownerName") as? String ?? "",
+                "viewerId": userId,
+                "viewerName": userName,
+                "inviteCode": code,
+                "createdAt": FieldValue.serverTimestamp()
+            ])
+            errorMessage = nil
+            return true
+        } catch {
+            errorMessage = "参加できませんでした: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    /// 共有を解除する（見守る側・見せる側のどちらからでも）
+    func removeSharing(id: String) async {
+        do {
+            try await db.collection("sharing").document(id).delete()
+        } catch {
+            errorMessage = "共有を解除できませんでした: \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: - バックグラウンド更新
+
+    /// 見守っている人の最新値を 1 回だけ取得し、異常なら通知する（BGAppRefreshTask から呼ぶ）
+    func checkOnce(userId: String) async {
+        do {
+            let shares = try await db.collection("sharing")
+                .whereField("viewerId", isEqualTo: userId)
+                .getDocuments()
+            for share in shares.documents {
+                guard let ownerId = share.get("ownerId") as? String else { continue }
+                let name = (share.get("ownerName") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "共有相手"
+                let snap = try await latestQuery(ownerId: ownerId).getDocuments()
+                guard let doc = snap.documents.first, let reading = LatestReading(doc) else { continue }
+                if let index = watching.firstIndex(where: { $0.id == ownerId }) {
+                    watching[index].latest = reading
+                }
+                AlertNotifier.shared.notifyIfNeeded(
+                    ownerId: ownerId, name: name,
+                    readingId: reading.id, bpm: reading.bpm, date: reading.date
+                )
+            }
+        } catch {
+            print("バックグラウンド確認に失敗:", error.localizedDescription)
+        }
+    }
+}

@@ -1,5 +1,7 @@
 # Development Guide
 
+> ⚠️ 古い内容を含みます。最新のセットアップ手順は [README](../README.md) と [ios/README.md](../ios/README.md) を参照してください。
+
 このドキュメントは HealthShare の開発環境構築と開発フローを説明します。
 
 ---
