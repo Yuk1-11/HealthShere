@@ -66,13 +66,13 @@ struct FieldBackground: ViewModifier {
 
 /// エラーや注意を伝える帯
 struct NoticeBanner: View {
-    enum Kind { case warning, error }
+    enum Kind { case info, warning, error }
     let kind: Kind
     let text: String
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: kind == .error ? "exclamationmark.octagon.fill" : "exclamationmark.triangle.fill")
+            Image(systemName: symbol)
                 .foregroundStyle(tint)
             Text(text)
                 .font(.subheadline)
@@ -85,8 +85,29 @@ struct NoticeBanner: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var tint: Color { kind == .error ? Theme.danger : Theme.warn }
-    private var textColor: Color { kind == .error ? Theme.dangerText : Theme.warnText }
+    private var symbol: String {
+        switch kind {
+        case .info: return "checkmark.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .error: return "exclamationmark.octagon.fill"
+        }
+    }
+
+    private var tint: Color {
+        switch kind {
+        case .info: return Theme.accent
+        case .warning: return Theme.warn
+        case .error: return Theme.danger
+        }
+    }
+
+    private var textColor: Color {
+        switch kind {
+        case .info: return .primary
+        case .warning: return Theme.warnText
+        case .error: return Theme.dangerText
+        }
+    }
 }
 
 extension View {
@@ -131,6 +152,7 @@ struct LoginView: View {
     @State private var password = ""
     @State private var isLoading = false
     @State private var errorMessage: String?
+    @State private var showPasswordReset = false
     @FocusState private var focus: Field?
 
     private enum Field { case email, password }
@@ -192,6 +214,11 @@ struct LoginView: View {
                     .buttonStyle(PrimaryButtonStyle())
                     .disabled(!canSubmit)
                     .padding(.top, 4)
+
+                    Button("パスワードをお忘れの方") { showPasswordReset = true }
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.accent)
+                        .frame(maxWidth: .infinity)
                 }
                 .padding(20)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.radiusLarge, style: .continuous))
@@ -212,6 +239,9 @@ struct LoginView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Theme.background.ignoresSafeArea())
+        .sheet(isPresented: $showPasswordReset) {
+            PasswordResetView(initialEmail: email)
+        }
     }
 
     private var canSubmit: Bool {
@@ -227,6 +257,98 @@ struct LoginView: View {
             errorMessage = nil
         } catch {
             errorMessage = AuthManager.message(for: error)
+        }
+    }
+}
+
+/// パスワード再設定メールの送信（Web 版と同じ文言・挙動）
+struct PasswordResetView: View {
+    @EnvironmentObject private var auth: AuthManager
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var email: String
+    @State private var isSending = false
+    @State private var sent = false
+    @State private var errorMessage: String?
+
+    init(initialEmail: String) {
+        _email = State(initialValue: initialEmail)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("メールアドレスを入力", text: $email)
+                        .textContentType(.emailAddress)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.send)
+                        .onSubmit { if canSend { Task { await send() } } }
+                } header: {
+                    Text("メールアドレス")
+                } footer: {
+                    Text("登録したメールアドレスに、パスワードを設定し直すためのリンクを送ります。")
+                }
+
+                if sent {
+                    Section {
+                        NoticeBanner(kind: .info, text: "登録済みのメールアドレスであれば、再設定用のメールを送りました。メールのリンクから新しいパスワードを設定してください。")
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+                }
+                if let errorMessage {
+                    Section {
+                        NoticeBanner(kind: .error, text: errorMessage)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await send() }
+                    } label: {
+                        if isSending {
+                            ProgressView().tint(Theme.onAccent)
+                        } else {
+                            Text(sent ? "もう一度送る" : "再設定メールを送る")
+                        }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(!canSend)
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                }
+            }
+            .navigationTitle("パスワードの再設定")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(sent ? "閉じる" : "キャンセル") { dismiss() }
+                }
+            }
+        }
+    }
+
+    private var trimmedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var canSend: Bool {
+        !isSending && trimmedEmail.contains("@") && trimmedEmail.count >= 3
+    }
+
+    private func send() async {
+        isSending = true
+        defer { isSending = false }
+        do {
+            try await auth.sendPasswordReset(email: trimmedEmail)
+            errorMessage = nil
+            sent = true
+        } catch {
+            sent = false
+            errorMessage = "送信できませんでした。しばらく待ってからお試しください。"
         }
     }
 }
@@ -263,6 +385,17 @@ struct MonitorView: View {
                     }
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
+                }
+
+                if let uid = auth.user?.uid {
+                    Section {
+                        NavigationLink {
+                            HeartRateHistoryView(ownerId: uid, name: "自分")
+                        } label: {
+                            Label("心拍の履歴とグラフ", systemImage: "chart.xyaxis.line")
+                        }
+                        .cardRow()
+                    }
                 }
 
                 if !store.healthAuthorizationRequested {

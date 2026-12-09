@@ -41,6 +41,23 @@ final class AuthManager: ObservableObject {
         try? Auth.auth().signOut()
     }
 
+    /// パスワード再設定メールを送る。Web 版と同じく、登録の有無を外から推測されないよう
+    /// 「該当なし」などのエラーは成功と同じ扱いにし、通信・回数制限のエラーだけを伝える。
+    func sendPasswordReset(email: String) async throws {
+        do {
+            try await Auth.auth().sendPasswordReset(withEmail: email)
+        } catch {
+            let nsError = error as NSError
+            guard nsError.domain == AuthErrorDomain else { throw error }
+            switch AuthErrorCode(rawValue: nsError.code) {
+            case .tooManyRequests, .networkError:
+                throw error
+            default:
+                return
+            }
+        }
+    }
+
     enum AuthError: LocalizedError {
         case emailNotVerified
 
