@@ -10,7 +10,7 @@
 ![iOS 16+](https://img.shields.io/badge/iOS-16%2B-0f766e)
 ![watchOS 9+](https://img.shields.io/badge/watchOS-9%2B-0f766e)
 ![Firebase Spark](https://img.shields.io/badge/Firebase-無料プランで動作-ffca28)
-![License: MIT](https://img.shields.io/badge/License-MIT-green)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 [Web ダッシュボード](https://healthshere-cadc5.web.app) ・ [iOS / watchOS アプリ](ios/README.md) ・ [セキュリティ](Docs/security.md)
 
@@ -220,4 +220,4 @@ Issue と Pull Request を歓迎します。
 
 ## ライセンス
 
-[MIT License](https://opensource.org/license/mit)
+[MIT License](LICENSE)
