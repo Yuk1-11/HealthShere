@@ -123,15 +123,30 @@ textarea::placeholder {
   color: var(--text-muted);
 }
 
-/* パスワード強度インジケーター */
-.password-strength {
-  font-size: 0.85rem;
-  font-weight: 600;
+/* パスワードの条件チェックリスト */
+.pw-rules {
   margin-top: 8px;
-  padding: 6px 12px;
+  padding: 10px 12px;
   border-radius: var(--radius-sm);
-  transition: all 0.3s ease;
-  text-align: center;
+  background: var(--surface-2);
+  font-size: 0.85rem;
+}
+.pw-rules[hidden] { display: none !important; }
+.pw-rules-title {
+  margin: 0 0 6px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.pw-rules ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.pw-rules li { display: flex; gap: 6px; color: var(--text-muted); }
+.pw-rules li.ok { color: var(--ok-text); }
+.pw-mark { width: 1em; text-align: center; font-weight: 700; }
+.visually-hidden {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 /* ボタン共通スタイル */
