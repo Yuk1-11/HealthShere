@@ -11,6 +11,8 @@ final class HealthKitManager {
         let id: String
         let bpm: Int
         let date: Date
+        /// ヘルスケアが記録した運動状態（"sedentary" / "active"）。記録がなければ nil
+        var motion: String? = nil
     }
 
     static var isAvailable: Bool { HKHealthStore.isHealthDataAvailable() }
@@ -93,7 +95,8 @@ final class HealthKitManager {
                             Reading(
                                 id: sample.uuid.uuidString,
                                 bpm: Int(sample.quantity.doubleValue(for: self.bpmUnit).rounded()),
-                                date: sample.endDate
+                                date: sample.endDate,
+                                motion: Self.motionContext(sample)
                             )
                         }
                     // Firestore は送信をローカルにキューするので、ここでアンカーを進めてよい
@@ -102,6 +105,16 @@ final class HealthKitManager {
                 }
             }
             store.execute(query)
+        }
+    }
+
+    private static func motionContext(_ sample: HKQuantitySample) -> String? {
+        guard let raw = sample.metadata?[HKMetadataKeyHeartRateMotionContext] as? NSNumber,
+              let context = HKHeartRateMotionContext(rawValue: raw.intValue) else { return nil }
+        switch context {
+        case .sedentary: return "sedentary"
+        case .active: return "active"
+        default: return nil
         }
     }
 

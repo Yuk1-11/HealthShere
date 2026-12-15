@@ -13,8 +13,13 @@
 | source | string | `healthkit` / `apple_watch_live` / `apple_watch` / `iphone` / `manual` |
 | status | string | `normal` / `warning` / `danger` |
 | createdAt | timestamp | サーバー時刻 |
+| motionContext | string（任意） | ヘルスケアの運動状態 `sedentary` / `active`。運動中の高い心拍を「注意」で通知しないために使う |
 
-- ドキュメント ID: ヘルスケアのサンプル UUID（ライブ計測は `live-<UUID>`）。二重登録を防ぐため。
+- ドキュメント ID: `{UID}_{分の通し番号}`（分の通し番号 = `floor(timestamp のミリ秒 / 60000)`）。**ルールで強制**。
+  同じ ID は二度作れない（更新禁止）ので、1 人あたり 1 分に 1 件までしか書けない。
+  計算は `web/src/heart-rate.js` の `heartRateDocId` と iOS の `HeartRateSampling.documentId`。
+  （以前の記録は UUID の ID のまま残っているが、読み取り・削除はそのままできる）
+- timestamp は「8 日前〜5 分後」の範囲のみ（過去の分を使った大量書き込みを防ぐ）。
 - 作成は本人のみ、更新は禁止、削除は本人のみ。
 - 読み取りは本人と、`sharing/{閲覧者UID}_{本人UID}` がある閲覧者。
 - 複合インデックス: `userId ASC, timestamp DESC`（`firestore.indexes.json`）

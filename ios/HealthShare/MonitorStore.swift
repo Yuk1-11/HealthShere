@@ -144,7 +144,12 @@ final class MonitorStore: ObservableObject {
             return
         }
         health.startObserving(userId: uid) { [weak self] readings in
-            Task { @MainActor in self?.handleReadings(readings, userId: uid) }
+            Task { @MainActor in
+                guard let self else { return }
+                self.handleReadings(readings, userId: uid)
+                // ヘルスケアの更新でアプリが起きたついでに、見守っている人も確認する
+                await self.family.checkIfDue(userId: uid)
+            }
         }
     }
 
@@ -155,8 +160,8 @@ final class MonitorStore: ObservableObject {
             latestDate = newest.date
             latestSource = "ヘルスケア"
         }
-        uploader.upload(readings, userId: userId) { [weak self] error in
-            Task { @MainActor in self?.didUpload(count: readings.count, error: error) }
+        uploader.upload(readings, userId: userId) { [weak self] written, error in
+            Task { @MainActor in self?.didUpload(count: written, error: error) }
         }
     }
 

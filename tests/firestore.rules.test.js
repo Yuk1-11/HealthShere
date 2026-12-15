@@ -1,7 +1,7 @@
 // Firestore セキュリティルールのテスト
 // 実行: npm run test:rules （Firebase Emulator を起動して実行します）
 import { readFileSync } from "node:fs";
-import { describe, it, beforeAll, afterAll, beforeEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
 import {
   initializeTestEnvironment,
   assertSucceeds,
@@ -32,23 +32,32 @@ const anon = () => env.unauthenticatedContext().firestore();
 const reading = (userId, bpm = 72, extra = {}) => ({
   userId, heartRate: bpm, timestamp: Timestamp.now(), source: "healthkit", ...extra
 });
+// 心拍のドキュメント ID（ユーザー ID_分の通し番号）。ルールと iOS アプリ・Web と同じ規則
+const minuteId = (uid, ts) => `${uid}_${Math.floor(ts.toMillis() / 60000)}`;
+// 正しい ID で心拍を書く（ID 以外の理由で拒否されることを確かめるため）
+const writeReading = (db, data, idUid = data.userId) =>
+  setDoc(doc(db, "heartRates", minuteId(idUid, data.timestamp)), data);
 const seed = (fn) => env.withSecurityRulesDisabled((ctx) => fn(ctx.firestore()));
 
 describe("heartRates", () => {
   it("本人は作成でき、他人の userId では作成できない", async () => {
-    await assertSucceeds(setDoc(doc(as("alice"), "heartRates/r1"), reading("alice")));
-    await assertFails(setDoc(doc(as("alice"), "heartRates/r2"), reading("bob")));
-    await assertFails(setDoc(doc(anon(), "heartRates/r3"), reading("alice")));
+    await assertSucceeds(writeReading(as("alice"), reading("alice")));
+    await assertFails(writeReading(as("alice"), reading("bob")));
+    await assertFails(writeReading(as("alice"), reading("bob"), "alice"));
+    await assertFails(writeReading(anon(), reading("alice")));
   });
 
   it("不正な値は拒否する", async () => {
     const db = as("alice");
-    await assertFails(setDoc(doc(db, "heartRates/a"), reading("alice", 500)));
-    await assertFails(setDoc(doc(db, "heartRates/b"), reading("alice", "72")));
-    await assertFails(setDoc(doc(db, "heartRates/c"), reading("alice", 72, { source: "hacker" })));
-    await assertFails(setDoc(doc(db, "heartRates/d"), reading("alice", 72, { extra: 1 })));
-    await assertFails(setDoc(doc(db, "heartRates/e"),
+    await assertFails(writeReading(db, reading("alice", 500)));
+    await assertFails(writeReading(db, reading("alice", "72")));
+    await assertFails(writeReading(db, reading("alice", 72, { source: "hacker" })));
+    await assertFails(writeReading(db, reading("alice", 72, { extra: 1 })));
+    await assertFails(writeReading(db, reading("alice", 72, { motionContext: "sleeping" })));
+    await assertFails(writeReading(db,
       reading("alice", 72, { timestamp: Timestamp.fromMillis(Date.now() + HOUR) })));
+    // 正しい値なら通る（上の拒否が ID 以外の理由であることの確認）
+    await assertSucceeds(writeReading(db, reading("alice", 72, { motionContext: "active" })));
   });
 
   it("更新はできず、削除は本人のみ", async () => {
@@ -70,6 +79,46 @@ describe("heartRates", () => {
     await assertSucceeds(getDoc(doc(as("bob"), "heartRates/r1")));
     await assertSucceeds(getDocs(q(as("bob"))));
     await assertFails(getDocs(q(as("carol"))));
+  });
+});
+
+describe("heartRates の大量書き込み対策", () => {
+  it("ドキュメント ID が「本人の UID_分の通し番号」でないと書けない", async () => {
+    const db = as("alice");
+    const data = reading("alice");
+    await assertFails(setDoc(doc(db, "heartRates/random-id"), data));
+    await assertFails(setDoc(doc(db, "heartRates", `alice_${Math.floor(data.timestamp.toMillis() / 60000) + 1}`), data));
+    await assertFails(setDoc(doc(db, "heartRates", minuteId("bob", data.timestamp)), data));
+    await assertSucceeds(setDoc(doc(db, "heartRates", minuteId("alice", data.timestamp)), data));
+  });
+
+  it("同じ分には 1 件しか書けない（上書きも不可）", async () => {
+    const db = as("alice");
+    const base = Math.floor(Date.now() / 60000) * 60000;
+    const first = reading("alice", 72, { timestamp: Timestamp.fromMillis(base + 5_000) });
+    const second = reading("alice", 150, { timestamp: Timestamp.fromMillis(base + 40_000) });
+    await assertSucceeds(writeReading(db, first));
+    await assertFails(writeReading(db, second));
+    // 次の分なら書ける
+    await assertSucceeds(writeReading(db, reading("alice", 80, { timestamp: Timestamp.fromMillis(base + 65_000) })));
+  });
+
+  it("8 日より前の時刻では書けない（過去の分を使って大量に書くのを防ぐ）", async () => {
+    const db = as("alice");
+    await assertSucceeds(writeReading(db, reading("alice", 72, { timestamp: Timestamp.fromMillis(Date.now() - 7 * 24 * HOUR) })));
+    await assertFails(writeReading(db, reading("alice", 72, { timestamp: Timestamp.fromMillis(Date.now() - 9 * 24 * HOUR) })));
+  });
+
+  it("1 回のバッチでまとめて書いても、同じ分は 1 件にしかならない", async () => {
+    const db = as("alice");
+    const base = Math.floor(Date.now() / 60000) * 60000;
+    const id = `alice_${base / 60000}`;
+    const b = writeBatch(db);
+    b.set(doc(db, "heartRates", id), reading("alice", 72, { timestamp: Timestamp.fromMillis(base + 1000) }));
+    b.set(doc(db, "heartRates", id), reading("alice", 160, { timestamp: Timestamp.fromMillis(base + 2000) }));
+    await assertSucceeds(b.commit());
+    const snap = await getDocs(query(collection(db, "heartRates"), where("userId", "==", "alice")));
+    expect(snap.size).toBe(1);
   });
 });
 
@@ -234,7 +283,7 @@ describe("メール確認が済んでいないアカウント", () => {
       await setDoc(doc(db, "sharing/mallory_alice"), { ownerId: "alice", viewerId: "mallory" });
     });
     const db = unverified("mallory");
-    await assertFails(setDoc(doc(db, "heartRates/m1"), reading("mallory")));
+    await assertFails(writeReading(db, reading("mallory")));
     await assertFails(getDoc(doc(db, "heartRates/r1")));
     await assertFails(getDoc(doc(db, "invites/AB3D5F7H")));
     await assertFails(getDoc(doc(db, "sharing/mallory_alice")));
@@ -249,7 +298,7 @@ describe("メール確認が済んでいないアカウント", () => {
   });
 
   it("メール確認の情報が無いトークンも拒否する", async () => {
-    await assertFails(setDoc(doc(env.authenticatedContext("eve").firestore(), "heartRates/e1"), reading("eve")));
+    await assertFails(writeReading(env.authenticatedContext("eve").firestore(), reading("eve")));
   });
 
   it("自分のプロフィールだけは確認前でも作れる（登録直後に作成するため）", async () => {
@@ -284,7 +333,8 @@ describe("権限外のアクセス", () => {
       await setDoc(doc(db, "sharing/bob_alice"), { ownerId: "alice", viewerId: "bob" });
     });
     await assertFails(deleteDoc(doc(as("bob"), "heartRates/r1")));
-    await assertFails(setDoc(doc(as("bob"), "heartRates/r2"), reading("alice")));
+    await assertFails(writeReading(as("bob"), reading("alice")));
+    await assertFails(writeReading(as("bob"), reading("alice"), "bob"));
   });
 
   it("共有は一方向：見せている側は閲覧者の心拍を読めない", async () => {

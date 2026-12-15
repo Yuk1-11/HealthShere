@@ -171,3 +171,61 @@ test("ログアウトすると、ブラウザに保存した心拍データの�
   await page.waitForURL(/index\.html/);
   await expect.poll(async () => (await firestoreDbs()).filter((n) => n.endsWith("/main"))).toEqual([]);
 });
+
+/** Emulator の管理者権限で心拍を書き込む（ルールを通さない。アプリ以外から届いた記録の代わり） */
+async function writeReadingAsAdmin(request, uid, bpm, minutesAgo) {
+  const ms = Date.now() - minutesAgo * 60 * 1000;
+  const id = `${uid}_${Math.floor(ms / 60000)}`;
+  const res = await request.post(
+    `${FIRESTORE}/v1/projects/${PROJECT}/databases/(default)/documents/heartRates?documentId=${id}`,
+    {
+      headers: { Authorization: "Bearer owner" },
+      data: {
+        fields: {
+          userId: { stringValue: uid },
+          heartRate: { integerValue: String(bpm) },
+          timestamp: { timestampValue: new Date(ms).toISOString() },
+          source: { stringValue: "healthkit" }
+        }
+      }
+    }
+  );
+  expect(res.ok()).toBeTruthy();
+}
+
+async function uidOf(request, email) {
+  const res = await request.post(
+    `${AUTH}/identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:query`,
+    { headers: { Authorization: "Bearer owner" }, data: {} }
+  );
+  const { userInfo } = await res.json();
+  return userInfo.find((u) => u.email === email).localId;
+}
+
+test("異常心拍: 一瞬の注意では知らせず、続いたら知らせ、正常に戻ったらそれも知らせる", async ({ page, request }) => {
+  const dave = { email: uniqueEmail("dave"), name: "デイブ" };
+  await register(page, request, dave);
+  const uid = await uidOf(request, dave.email);
+  await login(page, dave.email);
+
+  // 注意 1 回だけ → 知らせない
+  await writeReadingAsAdmin(request, uid, 72, 6);
+  await writeReadingAsAdmin(request, uid, 110, 4);
+  await expect(page.locator("#currentHeartRate")).toHaveText("110");
+  await expect(page.locator("#alertBanner")).toBeHidden();
+
+  // 注意が 3 回続いた → 知らせる
+  await writeReadingAsAdmin(request, uid, 115, 3);
+  await writeReadingAsAdmin(request, uid, 112, 2);
+  await expect(page.locator("#alertBanner")).toBeVisible();
+  await expect(page.locator("#alertText")).toContainText("115 bpm と高い状態です");
+
+  // 危険に悪化 → すぐ知らせる
+  await writeReadingAsAdmin(request, uid, 165, 1);
+  await expect(page.locator("#alertText")).toContainText("165 bpm");
+  await expect(page.locator("#alertBanner")).toHaveClass(/alert-danger/);
+
+  // 正常に戻った → そのことを知らせる
+  await writeReadingAsAdmin(request, uid, 78, 0);
+  await expect(page.locator("#alertText")).toContainText("正常に戻りました");
+});

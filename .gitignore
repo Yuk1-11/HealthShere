@@ -28,3 +28,4 @@ playwright-report/
 
 # Claude Code のローカル設定
 .claude/settings.local.json
+.build/

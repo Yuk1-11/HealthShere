@@ -2,83 +2,79 @@ import Foundation
 import FirebaseFirestore
 
 /// Firestore の heartRates コレクションへ書き込む。
-/// ドキュメント ID に HealthKit サンプルの UUID を使うので、同じサンプルが二重登録されない
-/// （ルールで update を禁止しているため、既存 ID への再送は拒否されるだけで害はない）。
+///
+/// 大量書き込み対策（HeartRateSampling）:
+/// - ドキュメント ID は「ユーザー ID_分の通し番号」。ルールで強制しているので、1 人 1 分に 1 件まで
+/// - 正常な値は 5 分に 1 件、異常な値は 1 分ごとに一番異常な値を送る
+/// 同じ分を二度送っても、ルールが上書きを禁止しているので拒否されるだけで害はない（二重登録もしない）。
 final class HeartRateUploader {
     enum Source: String {
         case healthkit
         case appleWatchLive = "apple_watch_live"
     }
 
-    /// ライブ心拍は数秒おきに届くので、正常値はこの間隔に間引いて書き込む
-    var liveMinInterval: TimeInterval = 15
-    private var lastLiveUpload: Date = .distantPast
-    private var lastLiveStatus: HeartRateStatus = .normal
+    /// 間引きの基準（最後に送ったヘルスケアの心拍）
+    private var lastHealthKit: HeartRateSampling.Sample?
+    /// ライブ計測で、この分はもう送ったか
+    private var lastLiveMinute: Int64?
 
     private var db: Firestore { Firestore.firestore() }
 
+    /// 送った件数を返す
     func upload(_ readings: [HealthKitManager.Reading], userId: String,
-                completion: @escaping (Error?) -> Void) {
-        let valid = readings.filter { (20...250).contains($0.bpm) }
-        guard !valid.isEmpty else { return completion(nil) }
+                completion: @escaping (Int, Error?) -> Void) {
+        let samples = readings.map { HeartRateSampling.Sample(bpm: $0.bpm, date: $0.date, motion: $0.motion) }
+        let selected = HeartRateSampling.select(samples, after: lastHealthKit)
+        guard !selected.isEmpty else { return completion(0, nil) }
+        lastHealthKit = selected.last
 
         let group = DispatchGroup()
         let lock = NSLock()
         var otherError: Error?
-        var deniedCount = 0
+        var written = 0
 
-        for reading in valid {
+        for sample in selected {
             group.enter()
-            write(id: reading.id, bpm: reading.bpm, date: reading.date, source: .healthkit, userId: userId) { error in
+            write(sample, source: .healthkit, userId: userId) { error in
                 lock.lock()
                 if let error {
-                    if Self.isPermissionDenied(error) { deniedCount += 1 } else if otherError == nil { otherError = error }
+                    // 拒否 = 同じ分をもう送ってある（再送）。それ以外は通信などの問題
+                    if !Self.isPermissionDenied(error), otherError == nil { otherError = error }
+                } else {
+                    written += 1
                 }
                 lock.unlock()
                 group.leave()
             }
         }
-        group.notify(queue: .main) {
-            // 一部だけ拒否 = 送信済みサンプルの再送（update 禁止ルール）なので問題なし。
-            // 全部拒否された場合はルールの未デプロイなど設定ミスの可能性が高い。
-            if otherError == nil, deniedCount == valid.count, valid.count > 1 {
-                completion(UploadError.permissionDenied)
-            } else {
-                completion(otherError)
-            }
-        }
+        group.notify(queue: .main) { completion(written, otherError) }
     }
 
-    enum UploadError: LocalizedError {
-        case permissionDenied
-        var errorDescription: String? {
-            "Firestore への書き込みが拒否されました。firestore.rules がデプロイされているか確認してください。"
-        }
-    }
-
-    /// 書き込んだ場合 true（間引いた場合 false）
+    /// ライブ計測の心拍を送る。送った場合 true（間引いた場合 false）
     @discardableResult
     func uploadLive(_ live: LiveHeartRate, userId: String, completion: @escaping (Error?) -> Void) -> Bool {
-        let status = live.status
-        let due = live.timestamp.timeIntervalSince(lastLiveUpload) >= liveMinInterval
-        guard due || status.isAbnormal || status != lastLiveStatus else { return false }
-        lastLiveUpload = live.timestamp
-        lastLiveStatus = status
-        write(id: "live-\(live.id)", bpm: live.bpm, date: live.timestamp,
-              source: .appleWatchLive, userId: userId, completion: completion)
+        let sample = HeartRateSampling.Sample(bpm: live.bpm, date: live.timestamp)
+        let minute = HeartRateSampling.minuteIndex(live.timestamp)
+        // 1 分に 1 件まで（ルールで同じ分は 1 件しか書けない）。ライブ計測なので正常でも 1 分おきに送る。
+        // 同じ分の中で後から異常になった場合は、次の分の値として最長 1 分遅れで届く。
+        guard minute != lastLiveMinute else { return false }
+        lastLiveMinute = minute
+        write(sample, source: .appleWatchLive, userId: userId, completion: completion)
         return true
     }
 
-    private func write(id: String, bpm: Int, date: Date, source: Source, userId: String,
+    private func write(_ sample: HeartRateSampling.Sample, source: Source, userId: String,
                        completion: @escaping (Error?) -> Void) {
-        let data: [String: Any] = [
+        var data: [String: Any] = [
             "userId": userId,
-            "heartRate": bpm,
-            "timestamp": Timestamp(date: date),
+            "heartRate": sample.bpm,
+            "timestamp": Timestamp(date: sample.date),
             "source": source.rawValue,
-            "status": HeartRateStatus(bpm: bpm).rawValue,
+            "status": HeartRateStatus(bpm: sample.bpm).rawValue,
             "createdAt": FieldValue.serverTimestamp()
         ]
+        if let motion = sample.motion { data["motionContext"] = motion }
+        let id = HeartRateSampling.documentId(userId: userId, date: sample.date)
         db.collection("heartRates").document(id).setData(data, completion: completion)
     }
 

@@ -1,0 +1,36 @@
+{
+  "comment": "Web（web/src/alert-policy.js）と iOS（ios/Shared/HeartRateAlertPolicy.swift）の両方がこのケースでテストされる。minutesAgo は判定時刻からの経過分。",
+  "assess": [
+    { "name": "記録なし", "readings": [], "expect": { "level": "unknown" } },
+    { "name": "30分より古い記録は使わない", "readings": [{ "id": "a", "bpm": 160, "minutesAgo": 45 }], "expect": { "level": "unknown" } },
+    { "name": "正常", "readings": [{ "id": "a", "bpm": 70, "minutesAgo": 10 }, { "id": "b", "bpm": 72, "minutesAgo": 1 }], "expect": { "level": "normal", "readingId": "b" } },
+    { "name": "直近の危険は 1 回でもすぐ知らせる", "readings": [{ "id": "a", "bpm": 72, "minutesAgo": 6 }, { "id": "b", "bpm": 165, "minutesAgo": 1 }], "expect": { "level": "danger", "ongoing": true, "readingId": "b", "bpm": 165 } },
+    { "name": "低すぎる危険", "readings": [{ "id": "a", "bpm": 38, "minutesAgo": 0 }], "expect": { "level": "danger", "ongoing": true, "direction": "low" } },
+    { "name": "注意 1 回だけでは知らせない", "readings": [{ "id": "a", "bpm": 70, "minutesAgo": 5 }, { "id": "b", "bpm": 108, "minutesAgo": 0 }], "expect": { "level": "normal" } },
+    { "name": "注意 2 回・短時間では知らせない", "readings": [{ "id": "a", "bpm": 105, "minutesAgo": 3 }, { "id": "b", "bpm": 108, "minutesAgo": 0 }], "expect": { "level": "normal" } },
+    { "name": "注意が 3 回続いたら知らせる", "readings": [{ "id": "a", "bpm": 104, "minutesAgo": 4 }, { "id": "b", "bpm": 112, "minutesAgo": 2 }, { "id": "c", "bpm": 106, "minutesAgo": 0 }], "expect": { "level": "warning", "ongoing": true, "readingId": "c", "bpm": 112 } },
+    { "name": "注意が 10 分以上続いたら知らせる（2 回でも）", "readings": [{ "id": "a", "bpm": 47, "minutesAgo": 12 }, { "id": "b", "bpm": 48, "minutesAgo": 1 }], "expect": { "level": "warning", "ongoing": true, "direction": "low", "minutes": 11 } },
+    { "name": "向きが変わったら続いたとみなさない", "readings": [{ "id": "a", "bpm": 45, "minutesAgo": 15 }, { "id": "b", "bpm": 110, "minutesAgo": 0 }], "expect": { "level": "normal" } },
+    { "name": "間に正常が入ったら数え直す", "readings": [{ "id": "a", "bpm": 110, "minutesAgo": 20 }, { "id": "b", "bpm": 80, "minutesAgo": 10 }, { "id": "c", "bpm": 110, "minutesAgo": 0 }], "expect": { "level": "normal" } },
+    { "name": "正常に挟まれた 1 回の危険値は誤計測とみなす", "readings": [{ "id": "a", "bpm": 72, "minutesAgo": 10 }, { "id": "b", "bpm": 190, "minutesAgo": 9 }, { "id": "c", "bpm": 74, "minutesAgo": 8 }], "expect": { "level": "normal", "readingId": "c" } },
+    { "name": "2 回続いた危険は、今が正常でも知らせる", "readings": [{ "id": "a", "bpm": 72, "minutesAgo": 12 }, { "id": "b", "bpm": 160, "minutesAgo": 11 }, { "id": "c", "bpm": 172, "minutesAgo": 10 }, { "id": "d", "bpm": 75, "minutesAgo": 2 }], "expect": { "level": "danger", "ongoing": false, "readingId": "c", "bpm": 172 } },
+    { "name": "計測エラーとみられる値は使わない", "readings": [{ "id": "a", "bpm": 72, "minutesAgo": 5 }, { "id": "b", "bpm": 245, "minutesAgo": 0 }], "expect": { "level": "normal", "readingId": "a" } },
+    { "name": "運動中の高い心拍は注意として知らせない", "readings": [{ "id": "a", "bpm": 120, "minutesAgo": 12, "motion": "active" }, { "id": "b", "bpm": 135, "minutesAgo": 6, "motion": "active" }, { "id": "c", "bpm": 128, "minutesAgo": 0, "motion": "active" }], "expect": { "level": "normal", "suppressed": "active" } },
+    { "name": "運動中でも危険は知らせる", "readings": [{ "id": "a", "bpm": 155, "minutesAgo": 0, "motion": "active" }], "expect": { "level": "danger", "ongoing": true } },
+    { "name": "安静時の高い心拍は知らせる", "readings": [{ "id": "a", "bpm": 120, "minutesAgo": 12, "motion": "sedentary" }, { "id": "b", "bpm": 118, "minutesAgo": 0, "motion": "sedentary" }], "expect": { "level": "warning", "ongoing": true } },
+    { "name": "順不同でも判定できる", "readings": [{ "id": "c", "bpm": 106, "minutesAgo": 0 }, { "id": "a", "bpm": 104, "minutesAgo": 4 }, { "id": "b", "bpm": 112, "minutesAgo": 2 }], "expect": { "level": "warning", "readingId": "c" } }
+  ],
+  "decide": [
+    { "name": "初めての危険は通知", "assessment": { "level": "danger", "ongoing": true, "readingId": "r1" }, "state": null, "expect": { "notify": true, "kind": "alert", "stateLevel": "danger" } },
+    { "name": "同じ記録では 2 回通知しない", "assessment": { "level": "danger", "ongoing": true, "readingId": "r1" }, "state": { "level": "danger", "readingId": "r1", "minutesSinceNotified": 40 }, "expect": { "notify": false } },
+    { "name": "続いていても 30 分以内は再通知しない", "assessment": { "level": "warning", "ongoing": true, "readingId": "r2" }, "state": { "level": "warning", "readingId": "r1", "minutesSinceNotified": 10 }, "expect": { "notify": false } },
+    { "name": "30 分続いたら再通知", "assessment": { "level": "warning", "ongoing": true, "readingId": "r9" }, "state": { "level": "warning", "readingId": "r1", "minutesSinceNotified": 31 }, "expect": { "notify": true, "kind": "reminder", "stateLevel": "warning" } },
+    { "name": "注意から危険に悪化したらすぐ通知", "assessment": { "level": "danger", "ongoing": true, "readingId": "r3" }, "state": { "level": "warning", "readingId": "r1", "minutesSinceNotified": 2 }, "expect": { "notify": true, "kind": "alert", "stateLevel": "danger" } },
+    { "name": "危険から注意に下がっただけでは通知しない", "assessment": { "level": "warning", "ongoing": true, "readingId": "r4" }, "state": { "level": "danger", "readingId": "r3", "minutesSinceNotified": 5 }, "expect": { "notify": false } },
+    { "name": "正常に戻ったら知らせる", "assessment": { "level": "normal", "ongoing": true, "readingId": "r5" }, "state": { "level": "danger", "readingId": "r3", "minutesSinceNotified": 5 }, "expect": { "notify": true, "kind": "recovered", "stateLevel": "normal" } },
+    { "name": "ずっと正常なら何もしない", "assessment": { "level": "normal", "ongoing": true, "readingId": "r6" }, "state": { "level": "normal", "readingId": "r3", "minutesSinceNotified": 90 }, "expect": { "notify": false } },
+    { "name": "記録がないときは状態を変えない", "assessment": { "level": "unknown", "ongoing": false }, "state": { "level": "warning", "readingId": "r1", "minutesSinceNotified": 90 }, "expect": { "notify": false, "stateLevel": "warning" } },
+    { "name": "収まった危険は 1 回だけ通知し、回復通知は出さない", "assessment": { "level": "danger", "ongoing": false, "readingId": "r7" }, "state": null, "expect": { "notify": true, "kind": "alert", "stateLevel": "normal" } },
+    { "name": "収まった危険を 2 回通知しない", "assessment": { "level": "danger", "ongoing": false, "readingId": "r7" }, "state": { "level": "normal", "readingId": "r7", "minutesSinceNotified": 40 }, "expect": { "notify": false } }
+  ]
+}

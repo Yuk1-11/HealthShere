@@ -21,6 +21,7 @@ struct LatestReading: Equatable {
     let id: String
     let bpm: Int
     let date: Date
+    var motion: String? = nil
 
     init?(_ doc: DocumentSnapshot) {
         guard let bpm = (doc.get("heartRate") as? NSNumber)?.intValue,
@@ -28,6 +29,11 @@ struct LatestReading: Equatable {
         self.id = doc.documentID
         self.bpm = bpm
         self.date = ts.dateValue()
+        self.motion = doc.get("motionContext") as? String
+    }
+
+    var policyReading: HeartRateAlertPolicy.Reading {
+        .init(id: id, bpm: bpm, date: date, motion: motion)
     }
 }
 
@@ -112,6 +118,7 @@ final class FamilyStore: ObservableObject {
         for (uid, listener) in readingListeners where !ids.contains(uid) {
             listener.remove()
             readingListeners[uid] = nil
+            AlertNotifier.shared.forget(ownerId: uid)
         }
 
         watching = shares.map { share in
@@ -128,18 +135,22 @@ final class FamilyStore: ObservableObject {
         }
     }
 
+    /// 異常判定に使う直近の記録の件数。1 分 1 件なので 30 分ぶんより少し多めに取る
+    static let recentLimit = 40
+
     private func listenLatest(ownerId: String) {
-        readingListeners[ownerId] = latestQuery(ownerId: ownerId)
+        readingListeners[ownerId] = recentQuery(ownerId: ownerId)
             .addSnapshotListener { [weak self] snap, error in
                 Task { @MainActor in self?.applyLatest(ownerId: ownerId, snap, error) }
             }
     }
 
-    private func latestQuery(ownerId: String) -> Query {
+    /// 直近の記録（新しい順）。先頭が最新値。まとめて届いた記録の途中にある異常も判定できるよう、1 件ではなく複数取る
+    private func recentQuery(ownerId: String) -> Query {
         db.collection("heartRates")
             .whereField("userId", isEqualTo: ownerId)
             .order(by: "timestamp", descending: true)
-            .limit(to: 1)
+            .limit(to: Self.recentLimit)
     }
 
     private func applyLatest(ownerId: String, _ snap: QuerySnapshot?, _ error: Error?) {
@@ -147,13 +158,12 @@ final class FamilyStore: ObservableObject {
             Log.family.error("心拍の購読エラー: \(ownerId, privacy: .private(mask: .hash)) \(error.localizedDescription)")
             return
         }
-        guard let doc = snap?.documents.first, let reading = LatestReading(doc),
+        let readings = snap?.documents.compactMap(LatestReading.init) ?? []
+        guard let latest = readings.first,
               let index = watching.firstIndex(where: { $0.id == ownerId }) else { return }
-        watching[index].latest = reading
-        AlertNotifier.shared.notifyIfNeeded(
-            ownerId: ownerId, name: watching[index].name,
-            readingId: reading.id, bpm: reading.bpm, date: reading.date
-        )
+        watching[index].latest = latest
+        AlertNotifier.shared.evaluate(ownerId: ownerId, name: watching[index].name,
+                                      readings: readings.map(\.policyReading))
     }
 
     private func applyViewers(_ snap: QuerySnapshot?, _ error: Error?) {
@@ -286,7 +296,17 @@ final class FamilyStore: ObservableObject {
     // MARK: - バックグラウンド更新
 
     /// 見守っている人の最新値を 1 回だけ取得し、異常なら通知する（BGAppRefreshTask から呼ぶ）
+    private var lastCheck: Date = .distantPast
+
+    /// 自分の心拍の同期などでアプリがバックグラウンドで起きたついでに確認する（5 分に 1 回まで）。
+    /// iOS のバックグラウンド更新だけだと間隔が長く保証もないので、起きる機会を増やす。
+    func checkIfDue(userId: String) async {
+        guard Date().timeIntervalSince(lastCheck) >= 5 * 60 else { return }
+        await checkOnce(userId: userId)
+    }
+
     func checkOnce(userId: String) async {
+        lastCheck = Date()
         do {
             let shares = try await db.collection("sharing")
                 .whereField("viewerId", isEqualTo: userId)
@@ -294,15 +314,18 @@ final class FamilyStore: ObservableObject {
             for share in shares.documents {
                 guard let ownerId = share.get("ownerId") as? String else { continue }
                 let name = (share.get("ownerName") as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "共有相手"
-                let snap = try await latestQuery(ownerId: ownerId).getDocuments()
-                guard let doc = snap.documents.first, let reading = LatestReading(doc) else { continue }
+                // バックグラウンドの確認は何度も走るので、判定に使う直近 30 分ぶんだけ読む（読み取り件数の節約）
+                let since = Timestamp(date: Date().addingTimeInterval(-HeartRateAlertPolicy.window))
+                let snap = try await recentQuery(ownerId: ownerId)
+                    .whereField("timestamp", isGreaterThanOrEqualTo: since)
+                    .getDocuments()
+                let readings = snap.documents.compactMap(LatestReading.init)
+                guard let latest = readings.first else { continue }
                 if let index = watching.firstIndex(where: { $0.id == ownerId }) {
-                    watching[index].latest = reading
+                    watching[index].latest = latest
                 }
-                AlertNotifier.shared.notifyIfNeeded(
-                    ownerId: ownerId, name: name,
-                    readingId: reading.id, bpm: reading.bpm, date: reading.date
-                )
+                AlertNotifier.shared.evaluate(ownerId: ownerId, name: name,
+                                              readings: readings.map(\.policyReading))
             }
         } catch {
             Log.family.error("バックグラウンド確認に失敗: \(error.localizedDescription)")
