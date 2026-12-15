@@ -9,6 +9,8 @@ import Foundation
 /// 運動中は Apple Watch が数秒おきに心拍を記録するため、そのまま送ると 1 日に数千件になる。
 enum HeartRateSampling {
     static let normalInterval: TimeInterval = 5 * 60
+    /// これより古い心拍は送らない。ルールは 2 日前までしか受け付けないので、端末の時計のずれを見込んで少し短くする
+    static let maxAge: TimeInterval = 2 * 24 * 60 * 60 - 10 * 60
 
     struct Sample: Equatable {
         let bpm: Int
@@ -37,10 +39,11 @@ enum HeartRateSampling {
     ///   - samples: 新しく届いた心拍（順不同）
     ///   - lastKept: 前回送った心拍（間引きの基準）
     /// - Returns: 時刻順の、送るべき心拍
-    static func select(_ samples: [Sample], after lastKept: Sample? = nil) -> [Sample] {
+    static func select(_ samples: [Sample], after lastKept: Sample? = nil, now: Date = Date()) -> [Sample] {
         // 1. 分ごとに、正常範囲から一番遠い値（同じなら新しいほう）を 1 件
         var perMinute: [Int64: Sample] = [:]
-        for s in samples where (20...250).contains(s.bpm) {
+        let oldest = now.addingTimeInterval(-maxAge)
+        for s in samples where (20...250).contains(s.bpm) && s.date >= oldest {
             let key = minuteIndex(s.date)
             if let current = perMinute[key] {
                 let better = distance(s.bpm) > distance(current.bpm)

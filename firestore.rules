@@ -51,7 +51,7 @@ service cloud.firestore {
     //
     // 大量書き込み対策: ドキュメント ID は「ユーザー ID_分の通し番号」でなければならない
     // （分の通し番号 = floor(timestamp のミリ秒 / 60000)）。同じ ID は二度作れない（update 不可）ので、
-    // 1 人あたり 1 分に 1 件しか書けない。過去の時刻も 8 日前までに限るので、1 日に書ける件数に上限がある。
+    // 1 人あたり 1 分に 1 件しか書けない。過去の時刻も 2 日前までに限るので、一度にまとめて書ける件数にも上限がある（最大 約 2,900 件）。
     // --------------------------
     function minuteDocId(data) {
       return request.auth.uid + "_" + string(int(math.floor(data.timestamp.toMillis() / 60000)));
@@ -71,7 +71,7 @@ service cloud.firestore {
         && request.resource.data.heartRate <= 250
         && request.resource.data.timestamp is timestamp
         && request.resource.data.timestamp <= request.time + duration.value(5, 'm')
-        && request.resource.data.timestamp >= request.time - duration.value(8, 'd')
+        && request.resource.data.timestamp >= request.time - duration.value(2, 'd')
         && docId == minuteDocId(request.resource.data)
         && (!('motionContext' in request.resource.data)
             || request.resource.data.motionContext in ['sedentary', 'active'])
