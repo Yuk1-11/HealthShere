@@ -3,6 +3,19 @@
 > 共有は `invites` + `sharing`（招待コード方式）で実装しています。ルールは `firestore.rules` が正で、
 > そのテストは `tests/firestore.rules.test.js` です。セキュリティ対策の一覧は [security.md](security.md)。
 
+## users/{uid}
+
+| フィールド | 型 | 説明 |
+|---|---|---|
+| name | string | 表示名（50 文字以内） |
+| email | string | メールアドレス |
+| bio | string / null | 自己紹介（200 文字以内） |
+| isEmailVerified | boolean | 表示用。**権限の判定には使わない**（ルールは認証トークンの `email_verified` を見る） |
+| createdAt / lastLoginAt / updatedAt | string（ISO 8601） | 登録・最終ログイン・更新の日時 |
+
+- 本人だけが読み書き・削除できる。登録直後に作るため、メール確認前でも本人の分は読み書きできる。
+- 上記以外のフィールドは書けない。
+
 ## heartRates/{id}
 
 | フィールド | 型 | 説明 |
@@ -28,7 +41,8 @@
 
 ## invites/{code}
 
-招待コード（8 文字、`I O 0 1` を除く英数字）。所有者が発行し、24 時間有効。
+招待コード（8 文字、`I O 0 1` を除く英数字）。所有者が発行し、24 時間有効
+（ルールは端末の時計のずれを見込んで 25 時間以内の期限を許す）。
 
 | フィールド | 型 |
 |---|---|

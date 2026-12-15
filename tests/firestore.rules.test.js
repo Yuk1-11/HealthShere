@@ -53,6 +53,7 @@ describe("heartRates", () => {
     await assertFails(writeReading(db, reading("alice", "72")));
     await assertFails(writeReading(db, reading("alice", 72, { source: "hacker" })));
     await assertFails(writeReading(db, reading("alice", 72, { extra: 1 })));
+    await assertFails(writeReading(db, reading("alice", 72, { deviceId: "x" })));
     await assertFails(writeReading(db, reading("alice", 72, { motionContext: "sleeping" })));
     await assertFails(writeReading(db,
       reading("alice", 72, { timestamp: Timestamp.fromMillis(Date.now() + HOUR) })));
@@ -262,6 +263,91 @@ describe("invites / sharing", () => {
     await assertFails(getDoc(doc(as("carol"), "sharing/bob_alice")));
   });
 
+  // ---- 招待コードの再利用防止 ----
+  // 各テストで「同じ条件で新しいコードなら通る」ことも確かめ、拒否の理由が再利用であることを示す
+
+  /** レート制限の待ち時間を過ぎた状態にする（クールダウンではなく再利用で拒否されることを確かめるため） */
+  const pastCooldown = (uid, action = "join") =>
+    seed((s) => setDoc(rate(s, uid, action), { at: Timestamp.fromMillis(Date.now() - 60_000) }));
+
+  it("再利用防止: 使ったコードは、同じ人が共有を解除した後でも使えない", async () => {
+    await seedInvite();
+    await assertSucceeds(joinBatch(as("bob"), "bob", "alice"));
+    await assertSucceeds(deleteDoc(doc(as("bob"), "sharing/bob_alice")));
+    await pastCooldown("bob");
+    await assertFails(joinBatch(as("bob"), "bob", "alice", "AB3D5F7H"));
+    // 新しいコードなら再び参加できる
+    await seedInvite("NEW2CQDE");
+    await assertSucceeds(joinBatch(as("bob"), "bob", "alice", "NEW2CQDE"));
+  });
+
+  it("再利用防止: 使ったコードは、待ち時間を空けた別の人でも使えない", async () => {
+    await seedInvite();
+    await assertSucceeds(joinBatch(as("bob"), "bob", "alice"));
+    await pastCooldown("carol");
+    await assertFails(joinBatch(as("carol"), "carol", "alice", "AB3D5F7H"));
+    await seedInvite("CARQLNEW");
+    await assertSucceeds(joinBatch(as("carol"), "carol", "alice", "CARQLNEW"));
+  });
+
+  it("再利用防止: 2 人が同時に同じコードを使っても、共有できるのは 1 人だけ", async () => {
+    await seedInvite();
+    const results = await Promise.allSettled([
+      joinBatch(as("bob"), "bob", "alice"),
+      joinBatch(as("carol"), "carol", "alice")
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    let shares = 0;
+    let inviteLeft = true;
+    await seed(async (db) => {
+      for (const id of ["bob_alice", "carol_alice"]) {
+        if ((await getDoc(doc(db, `sharing/${id}`))).exists()) shares++;
+      }
+      inviteLeft = (await getDoc(doc(db, "invites/AB3D5F7H"))).exists();
+    });
+    expect(shares).toBe(1);
+    expect(inviteLeft).toBe(false);
+  });
+
+  it("再利用防止: 別のコードを消して、残したコードで参加することはできない", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "invites/AB3D5F7H"), invite("alice"));
+      await setDoc(doc(db, "invites/SEC2NDXX"), invite("alice"));
+    });
+    const db = as("bob");
+    const b = writeBatch(db);
+    b.set(doc(db, "sharing/bob_alice"), share("bob", "alice", "AB3D5F7H"));
+    b.delete(doc(db, "invites/SEC2NDXX"));
+    b.set(rate(db, "bob", "join"), { at: serverTimestamp() });
+    await assertFails(b.commit());
+    // 使ったコードを消すなら通る
+    await assertSucceeds(joinBatch(db, "bob", "alice", "AB3D5F7H"));
+  });
+
+  it("再利用防止: 招待コードは書き換えられない（期限の延長や名義の変更も不可）", async () => {
+    await seedInvite();
+    await assertFails(updateDoc(doc(as("alice"), "invites/AB3D5F7H"),
+      { expiresAt: Timestamp.fromMillis(Date.now() + 1000 * HOUR) }));
+    await assertFails(updateDoc(doc(as("bob"), "invites/AB3D5F7H"), { ownerId: "bob" }));
+    // 使った後に同じコードを作り直すことは、発行者以外にはできない
+    await assertSucceeds(joinBatch(as("bob"), "bob", "alice"));
+    await pastCooldown("bob", "invite");
+    await assertFails(createInviteBatch(as("bob"), "bob", "AB3D5F7H", invite("alice")));
+  });
+
+  it("再利用防止: 使ったコードは取得しても存在しない", async () => {
+    await seedInvite();
+    await assertSucceeds(joinBatch(as("bob"), "bob", "alice"));
+    const snap = await getDoc(doc(as("carol"), "invites/AB3D5F7H"));
+    expect(snap.exists()).toBe(false);
+  });
+
+  it("メール未確認では、有効な招待コードでも参加できない（確認後なら参加できる）", async () => {
+    await seedInvite();
+    await assertFails(joinBatch(unverified("bob"), "bob", "alice"));
+    await assertSucceeds(joinBatch(as("bob"), "bob", "alice"));
+  });
+
   it("共有を解除すると、心拍はすぐに読めなくなる", async () => {
     await seed(async (db) => {
       await setDoc(doc(db, "heartRates/r1"), reading("alice"));
@@ -297,13 +383,53 @@ describe("メール確認が済んでいないアカウント", () => {
     await assertFails(b.commit());
   });
 
+  it("自分の心拍でも、確認前は一覧・取得・削除ができない（確認後ならできる）", async () => {
+    await seed((db) => setDoc(doc(db, "heartRates/m1"), reading("mallory")));
+    const db = unverified("mallory");
+    const own = query(collection(db, "heartRates"), where("userId", "==", "mallory"));
+    await assertFails(getDocs(own));
+    await assertFails(getDoc(doc(db, "heartRates/m1")));
+    await assertFails(deleteDoc(doc(db, "heartRates/m1")));
+    // 同じアカウントでメール確認が済めば通る（拒否の理由がメール未確認であることの確認）
+    const ok = as("mallory");
+    await assertSucceeds(getDocs(query(collection(ok, "heartRates"), where("userId", "==", "mallory"))));
+    await assertSucceeds(writeReading(ok, reading("mallory")));
+  });
+
+  it("共有・招待の一覧や解除も、確認前はできない", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "sharing/mallory_alice"), { ownerId: "alice", viewerId: "mallory" });
+      await setDoc(doc(db, "invites/MALQRYXX"), {
+        ownerId: "mallory", ownerName: "M", expiresAt: Timestamp.fromMillis(Date.now() + HOUR)
+      });
+    });
+    const db = unverified("mallory");
+    await assertFails(getDocs(query(collection(db, "sharing"), where("viewerId", "==", "mallory"))));
+    await assertFails(deleteDoc(doc(db, "sharing/mallory_alice")));
+    await assertFails(getDocs(query(collection(db, "invites"), where("ownerId", "==", "mallory"))));
+    await assertFails(deleteDoc(doc(db, "invites/MALQRYXX")));
+    await assertFails(getDoc(doc(db, "rateLimits/mallory/actions/invite")));
+  });
+
+  it("email_verified が true（真偽値）以外のトークンはすべて拒否する", async () => {
+    for (const token of [{ email_verified: "true" }, { email_verified: 1 }, { email_verified: null }, {}]) {
+      const db = env.authenticatedContext("eve", token).firestore();
+      await assertFails(writeReading(db, reading("eve")));
+      await assertFails(getDoc(doc(db, "invites/AB3D5F7H")));
+    }
+  });
+
   it("メール確認の情報が無いトークンも拒否する", async () => {
     await assertFails(writeReading(env.authenticatedContext("eve").firestore(), reading("eve")));
   });
 
-  it("自分のプロフィールだけは確認前でも作れる（登録直後に作成するため）", async () => {
-    await assertSucceeds(setDoc(doc(unverified("mallory"), "users/mallory"), { name: "M", email: "m@example.com" }));
-    await assertFails(getDoc(doc(unverified("mallory"), "users/alice")));
+  it("自分のプロフィールだけは確認前でも読み書きできる（登録直後に作成するため）。他人の分は不可", async () => {
+    const db = unverified("mallory");
+    await assertSucceeds(setDoc(doc(db, "users/mallory"), { name: "M", email: "m@example.com" }));
+    await assertSucceeds(getDoc(doc(db, "users/mallory")));
+    await assertSucceeds(updateDoc(doc(db, "users/mallory"), { name: "M2" }));
+    await assertFails(getDoc(doc(db, "users/alice")));
+    await assertFails(setDoc(doc(db, "users/alice"), { name: "X" }));
   });
 });
 

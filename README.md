@@ -140,6 +140,7 @@ Firebase に iOS アプリを追加して `GoogleService-Info.plist` を `ios/He
 - Web には CSP・HSTS などのセキュリティヘッダー。依存パッケージの脆弱性は CI と Dependabot でチェック
 
 詳細は [Docs/security.md](Docs/security.md)、ISO/IEC 27001 の管理策ごとの評価は [Docs/isms-assessment.md](Docs/isms-assessment.md) にあります。
+第三者にレビューを頼むときは [Docs/security-review-request.md](Docs/security-review-request.md)、実機での確認手順は [Docs/device-testing.md](Docs/device-testing.md) を使ってください。
 脆弱性を見つけたときは、公開の Issue ではなく [SECURITY.md](SECURITY.md) の窓口から知らせてください。
 
 ## 無料プランで運用する
@@ -181,7 +182,7 @@ Firebase の **Spark プラン（無料）だけで動く**ように作ってい
 ### テスト
 
 ```bash
-npm test             # 心拍の判定・集計・招待コード・パスワード条件
+npm test             # 心拍の判定・集計・招待コード・パスワード条件・ルールと資料の一致
 npm run test:rules   # Firestore ルール（不正アクセス・権限外の閲覧・レート制限の迂回・大量書き込みなど）
 npm run test:swift   # iOS の異常判定・書き込みの間引き（Web と共通のケース。macOS のみ）
 npm run test:e2e     # 登録 → ログイン → 心拍表示 → 家族共有 → ログアウト（初回は npx playwright install chromium）
