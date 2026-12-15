@@ -56,8 +56,12 @@ struct FamilyView: View {
                     .cardRow()
             }
             ForEach(family.watching) { person in
-                TimelineView(.periodic(from: .now, by: 60)) { context in
-                    WatchedPersonRow(person: person, now: context.date)
+                NavigationLink {
+                    HeartRateHistoryView(ownerId: person.id, name: person.name)
+                } label: {
+                    TimelineView(.periodic(from: .now, by: 60)) { context in
+                        WatchedPersonRow(person: person, now: context.date)
+                    }
                 }
                     .cardRow()
                     .swipeActions {
@@ -74,7 +78,7 @@ struct FamilyView: View {
             Text("見守っている人")
         } footer: {
             if !family.watching.isEmpty {
-                Text("左にスワイプすると見守りをやめられます。")
+                Text("タップすると履歴とグラフ、左にスワイプすると見守りの解除ができます。")
             }
         }
     }
