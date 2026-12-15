@@ -36,7 +36,7 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: E2E テスト（Playwright + Emulator）
         run: npx -y firebase-tools@latest emulators:exec --project demo-healthshare --only auth,firestore "npx playwright test"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report
