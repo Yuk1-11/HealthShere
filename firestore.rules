@@ -31,13 +31,14 @@ service cloud.firestore {
 
     // --------------------------
     // users: プロフィール（本人のみ）
+    // メール確認前でも読み書きできる（登録直後に作るため）。isEmailVerified は表示用で、権限の判定には使わない
     // --------------------------
     match /users/{userId} {
       allow read, delete: if isUser(userId);
       allow create, update: if isUser(userId)
         && request.resource.data.keys().hasOnly([
              'name', 'email', 'bio', 'isEmailVerified', 'createdAt',
-             'lastLoginAt', 'updatedAt', 'profileImageUrl'])
+             'lastLoginAt', 'updatedAt'])
         && (!('name' in request.resource.data)
             || (request.resource.data.name is string && request.resource.data.name.size() <= 50))
         && (!('bio' in request.resource.data) || request.resource.data.bio == null
@@ -63,7 +64,7 @@ service cloud.firestore {
       allow create: if verified()
         && request.resource.data.keys().hasAll(['userId', 'heartRate', 'timestamp'])
         && request.resource.data.keys().hasOnly([
-             'userId', 'heartRate', 'timestamp', 'source', 'status', 'createdAt', 'deviceId', 'motionContext'])
+             'userId', 'heartRate', 'timestamp', 'source', 'status', 'createdAt', 'motionContext'])
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.heartRate is number
         && request.resource.data.heartRate >= 20

@@ -124,6 +124,20 @@ test("心拍の表示と、招待コードによる家族共有", async ({ brows
 
   // アリス側には見守る人としてボブが表示される
   await expect(alicePage.locator("#viewerList")).toContainText(bob.name);
+  // 使ったコードはアリスの招待一覧から消える
+  await expect(alicePage.locator("#inviteList")).not.toContainText(code);
+
+  // --- 使用済みのコードは別の人（キャロル）には使えない ---
+  const carol = { email: uniqueEmail("carol"), name: "キャロル" };
+  const carolCtx = await browser.newContext();
+  const carolPage = await carolCtx.newPage();
+  await register(carolPage, request, carol);
+  await login(carolPage, carol.email);
+  await carolPage.locator("#inviteCodeInput").fill(code);
+  await carolPage.locator("#acceptInviteForm button[type=submit]").click();
+  await expect(carolPage.locator("#alertText")).toContainText("使用済み");
+  await expect(carolPage.locator("#peopleList .person-card")).toHaveCount(1);
+  await carolCtx.close();
 
   // --- アリスが共有を解除するとボブの一覧から消える ---
   alicePage.once("dialog", (dialog) => dialog.accept());
