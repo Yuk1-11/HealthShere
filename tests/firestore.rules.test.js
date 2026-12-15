@@ -104,10 +104,10 @@ describe("heartRates の大量書き込み対策", () => {
     await assertSucceeds(writeReading(db, reading("alice", 80, { timestamp: Timestamp.fromMillis(base + 65_000) })));
   });
 
-  it("8 日より前の時刻では書けない（過去の分を使って大量に書くのを防ぐ）", async () => {
+  it("2 日より前の時刻では書けない（過去の分を使って大量に書くのを防ぐ）", async () => {
     const db = as("alice");
-    await assertSucceeds(writeReading(db, reading("alice", 72, { timestamp: Timestamp.fromMillis(Date.now() - 7 * 24 * HOUR) })));
-    await assertFails(writeReading(db, reading("alice", 72, { timestamp: Timestamp.fromMillis(Date.now() - 9 * 24 * HOUR) })));
+    await assertSucceeds(writeReading(db, reading("alice", 72, { timestamp: Timestamp.fromMillis(Date.now() - 47 * HOUR) })));
+    await assertFails(writeReading(db, reading("alice", 72, { timestamp: Timestamp.fromMillis(Date.now() - 49 * HOUR) })));
   });
 
   it("1 回のバッチでまとめて書いても、同じ分は 1 件にしかならない", async () => {
