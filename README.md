@@ -1,273 +1,223 @@
 <div align="center">
 
-# ❤️ HealthShare
+<img src="design/app-icon.svg" alt="" width="96" height="96">
 
-### Apple Watch / iPhone / Web Heart Rate Sharing Platform
+# HealthShare
 
-Apple Watchで取得した心拍数をiPhone経由でFirebaseに保存し、
-Webダッシュボードからリアルタイムで確認・共有できる健康管理プラットフォームです。
+**Apple Watch の心拍を、離れて暮らす家族とやさしく見守る**
 
-![Swift](https://img.shields.io/badge/Swift-iOS-orange)
-![SwiftUI](https://img.shields.io/badge/SwiftUI-iOS-blue)
-![Firebase](https://img.shields.io/badge/Firebase-Backend-yellow)
-![Vite](https://img.shields.io/badge/Vite-Frontend-blue)
-![License](https://img.shields.io/badge/License-MIT-green)
+[![CI](https://github.com/Yuk1-11/HealthShere/actions/workflows/ci.yml/badge.svg)](https://github.com/Yuk1-11/HealthShere/actions/workflows/ci.yml)
+![iOS 16+](https://img.shields.io/badge/iOS-16%2B-0f766e)
+![watchOS 9+](https://img.shields.io/badge/watchOS-9%2B-0f766e)
+![Firebase Spark](https://img.shields.io/badge/Firebase-無料プランで動作-ffca28)
+![License: MIT](https://img.shields.io/badge/License-MIT-green)
+
+[Web ダッシュボード](https://healthshere-cadc5.web.app) ・ [iOS / watchOS アプリ](ios/README.md) ・ [セキュリティ](Docs/security.md)
 
 </div>
 
 ---
 
-## 📖 Overview
+## HealthShare とは
 
-**HealthShare**は、Apple Watchから取得した心拍データをiPhone経由でFirebaseへ送信し、Webブラウザからリアルタイムに確認・共有することを目指した健康管理プラットフォームです。
+Apple Watch が計測した心拍数を iPhone から Firebase に送り、**招待した家族だけ**が Web や iPhone、Apple Watch で確認できるアプリです。
+心拍が「注意」「危険」の範囲に入ったときや、30 分以上データが届かないときは、見守っている人に知らせます。
 
-家族や介護者などが離れた場所から心拍数を確認できる仕組みを想定しています。
+| 見守られる人 | 見守る人 |
+|---|---|
+| Apple Watch を着けて、iPhone アプリにログインしておくだけ。心拍は自動で送られる | 招待コードを入力すると、相手の最新の心拍・グラフ・履歴を見られ、異常時は通知が届く |
 
-### 💡 主な利用シーン
+> [!IMPORTANT]
+> HealthShare は医療機器ではありません。異常値の判定（下の表）はあくまで目安です。体調に異変を感じたら医療機関に相談してください。
 
-* 👴 **高齢者の見守り**
-* 👨‍👩‍👧 **家族の健康管理**
-* ❤️ **大切な人との健康状態の共有**
+| 状態 | 条件 |
+|---|---|
+| 🔴 危険 | 40 bpm 以下 または 150 bpm 以上 |
+| 🟠 注意 | 50 bpm 以下 または 100 bpm 以上 |
+| 🟢 正常 | それ以外 |
 
----
+## 仕組み
 
-## 🏗 System Architecture
-
-```text
-┌─────────────────┐
-│   Apple Watch   │
-│  心拍数を取得     │
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│    iPhone App   │
-│ Swift / SwiftUI │
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│     Firebase    │
-│ Auth/Firestore  │
-└────────┬────────┘
-         │
-         ▼
-┌─────────────────┐
-│  Web Dashboard  │
-│ HTML / CSS / JS │
-└─────────────────┘
+```mermaid
+flowchart LR
+    W["⌚ Apple Watch<br/>心拍を計測"] -- "ヘルスケア同期（数分おき）<br/>ライブ計測（数秒おき）" --> P["📱 iPhone アプリ"]
+    P -- 書き込み --> F[("☁️ Firebase<br/>Auth / Firestore")]
+    F -- リアルタイム配信 --> D["🌐 Web ダッシュボード"]
+    F -- リアルタイム配信 --> P2["📱 家族の iPhone"]
+    P2 -- 最新の心拍 --> W2["⌚ 家族の Apple Watch"]
 ```
 
-### データの流れ
+- **常時の送信**: Watch が普段計測している心拍がヘルスケアに同期され、iPhone がバックグラウンドで検知して送ります（操作不要・電池に優しい）。
+- **ライブ計測**: Watch アプリで「ライブ計測」を始めると、ほぼリアルタイムで送ります（Firestore への書き込みは最短 15 秒ごと）。
+- **サーバーなし**: Cloud Functions を使わず、検証・アクセス制御・レート制限はすべて [Firestore Security Rules](firestore.rules) で行います。
 
-**Apple Watch → iPhone → Firebase → Web Dashboard**
+## 主な機能
 
----
+| | Apple Watch | iPhone | Web |
+|---|:-:|:-:|:-:|
+| 心拍の自動送信（ヘルスケア経由・バックグラウンド） | | ✅ | |
+| ライブ計測 | ✅ | | |
+| 自分と家族の最新の心拍・状態 | ✅ | ✅ | ✅ |
+| 心拍のグラフ・統計・履歴（1 時間〜7 日間） | | ✅ | ✅ |
+| 異常値・データ途絶の通知 | | ✅ ローカル通知 | ✅ ブラウザ通知 |
+| 招待コードで家族共有（発行・参加・解除） | | ✅ | ✅ |
+| アカウント登録・メール確認・プロフィール・退会 | | | ✅ |
+| パスワード変更 / 再設定メール | | 再設定 | ✅ |
+| CSV エクスポート | | | ✅ |
+| ライト / ダークモード | ✅ | ✅ | ✅ |
 
-## 🚀 Features
+90 日より古い心拍データは自動で削除されます。退会すると、心拍・共有・招待コードもすべて削除されます。
 
-### ⌚ Apple Watch / 📱 iPhone（`ios/`）
+## はじめかた
 
-* ❤️ ヘルスケア（HealthKit）から心拍数を読み取り、バックグラウンドでも自動送信
-* ⚡ Watch アプリの「ライブ計測」で数秒おきのリアルタイム送信（WatchConnectivity）
-* 🔐 Web と同じアカウントでログイン（Firebase Authentication）
-* 🔁 サンプル UUID をドキュメント ID にして二重登録を防止
-* 👨‍👩‍👧 「家族」タブ：招待コードの発行・参加、見守っている人の最新心拍、共有の解除
-* 📈 心拍の履歴グラフ（自分・見守っている家族、1時間〜7日間）と統計・注意/危険の記録一覧
-* 🔑 ログイン画面からパスワード再設定メールを送信
-* 🔔 見守っている人の異常心拍をローカル通知（アプリ動作中＋バックグラウンド更新）
-* ⌚ Apple Watch アプリでも見守っている家族の最新心拍を表示（iPhone 経由で受信）
-* 🧹 90 日より古い自分の心拍データを 1 日 1 回自動削除
+### 必要なもの
 
-### 🌐 Web ダッシュボード（`web/`）
+| 用途 | 必要なもの |
+|---|---|
+| すべて | Firebase プロジェクト（無料の Spark プランで可）、[Firebase CLI](https://firebase.google.com/docs/cli)（`npm i -g firebase-tools`） |
+| Web | Node.js 22 以上 |
+| iPhone / Apple Watch | Mac、Xcode、[XcodeGen](https://github.com/yonaskolb/XcodeGen)（`brew install xcodegen`）、Apple Developer アカウント、iPhone と Apple Watch の実機 |
+| テスト | Java 21 以上（Firebase Emulator 用） |
 
-* 📈 リアルタイム更新のグラフ・統計・履歴（1時間〜7日間）
-* 🚨 異常心拍（危険/注意）のバナー＋ブラウザ通知、30分以上データが途絶えたときの警告
-* 👨‍👩‍👧 招待コードによる家族共有（発行・参加・解除）と、表示する人の切り替え
-* 📄 CSV エクスポート
-* 👀 「見守り」カードで自分と家族の最新心拍・状態・経過時間をひと目で確認し、クリックで切り替え
-* 🌗 ライト / ダークモード自動対応、スマホ表示対応、キーボード操作・スクリーンリーダー対応
-* 📶 オフラインでも保存済みデータを表示（Firestore のローカルキャッシュ）、接続状態の表示、エラー時の自動再接続
-* 🧑‍💻 アカウント登録・メール認証・プロフィール・パスワード変更・パスワード再設定メール・退会（退会時は心拍・共有・招待もすべて削除）
+### 1. Firebase を用意する
 
-### 🔒 Security
-
-* 🛡️ Firestore Security Rules（値の検証、共有相手だけが読める、記録は改ざん不可）
-* 🎟️ 招待コードは 24 時間・使い捨て（ルールで強制）、表示名の偽装も拒否
-* ⏱️ 招待の発行・参加はサーバー側でレート制限（Cloud Functions なしでルールだけで実現）
-* 🔑 パスワード変更・再設定は Firebase Authentication の正式な手順、アカウントの有無を推測させないメッセージ
-* 🧱 Hosting に CSP・HSTS などのセキュリティヘッダー
-* 🧪 ルールのテスト（不正アクセス・権限外の閲覧・レート制限の迂回などを検証）と E2E テスト
-* ✉️ メールアドレス確認済みのアカウントだけがデータにアクセスできる（ルールで強制）
-* 🧹 ログアウト時にブラウザ内の心拍キャッシュを削除、iPhone のログは伏せ字
-* 📦 依存パッケージの脆弱性チェック（CI の `npm audit`・Dependabot）
-* 詳細: [Docs/security.md](Docs/security.md) / [ISMS に基づく診断](Docs/isms-assessment.md) / [脆弱性の報告](SECURITY.md) / [Docs/data-model.md](Docs/data-model.md)
-
----
-
-## 📂 Project Structure
-
-```text
-HealthShare/
-├── web/                    Web ダッシュボード（Vite）
-│   ├── index.html          ログイン・登録・プロフィール
-│   ├── dashboard.html      心拍ダッシュボード・家族共有
-│   ├── src/
-│   │   ├── heart-rate.js   判定・集計ロジック（テスト対象）
-│   │   ├── sharing.js      招待コード・共有
-│   │   ├── data-cleanup.js 退会時の削除・90日より古いデータの削除
-│   │   ├── dashboard.js / app.js / firebase.js
-│   │   └── *.css           tokens.css がデザイントークン（iOS の Theme.swift と同じ色）
-│   └── public/             favicon など
-├── ios/                    iPhone + Apple Watch アプリ（SwiftUI）→ ios/README.md
-│   ├── HealthShare/        iPhone アプリ
-│   ├── HealthShareWatch/   Apple Watch アプリ
-│   ├── Shared/             両方で使う判定ロジック・データ形式・デザイントークン
-│   └── project.yml         XcodeGen の設定（.xcodeproj はここから生成）
-├── tests/                  Vitest（ロジック・Firestore ルール）
-├── e2e/                    Playwright の E2E テスト（Emulator 上で登録〜家族共有）
-├── .github/                CI（GitHub Actions）・Issue / PR テンプレート
-├── Docs/                   設計ドキュメント（data-model.md / security.md / architecture.md など）
-├── firestore.rules         Firestore セキュリティルール（サーバー側の検証はすべてここ）
-├── firestore.indexes.json
-├── firebase.json
-└── vite.config.js
-```
-
----
-
-## 🛠 Tech Stack
-
-| 技術 | 用途 |
-| --- | --- |
-| **Swift / SwiftUI** | iPhone / Apple Watch アプリ |
-| **HealthKit / WatchConnectivity** | 心拍の取得・Watch→iPhone 送信 |
-| **Firebase Authentication / Firestore** | 認証・データ保存・リアルタイム配信 |
-| **Vite / Chart.js** | Web ダッシュボード |
-| **Vitest / @firebase/rules-unit-testing / Playwright** | テスト |
-
----
-
-## 💰 無料で運用する（Firebase Spark プラン）
-
-HealthShare は **Firebase の無料プラン（Spark）だけで動く**ように作っています。
-有料プラン（Blaze）が必要な Cloud Functions と FCM プッシュ通知は使わず、その役割をアプリ側で行います。
-
-| 本来サーバーでやること | HealthShare での代わり |
-| --- | --- |
-| 異常値のプッシュ通知 | iPhone アプリが Firestore を監視してローカル通知 / Web はブラウザ通知 |
-| 退会時のデータ削除 | Web の退会処理がブラウザから自分のデータを削除 |
-| 古いデータの削除 | 本人の iPhone / Web が 90 日より古い心拍を 1 日 1 回削除 |
-| 入力値の検証 | Firestore Security Rules |
-| レート制限 | ルール + `rateLimits` コレクション（同じバッチで実行時刻の記録を必須にする） |
-
-無料枠の目安（プロジェクト全体・1 日あたり）は、Firestore の書き込み 2 万件・読み取り 5 万件・削除 2 万件、保存容量 1 GiB です。
-家族数人で使う分には十分ですが、Watch の「ライブ計測」は 15 秒に 1 件書き込むので、1 日中つけっぱなしにすると
-1 人で約 5,800 件になります。Spark プランでは上限を超えるとその日は止まるだけで、料金は発生しません。
-
-## ⚙️ Development Setup
-
-### 1. Web
+1. [Firebase コンソール](https://console.firebase.google.com/)でプロジェクトを作り、**Authentication → メール/パスワード** と **Firestore** を有効にする。
+2. ルールとインデックスをデプロイする。
 
 ```bash
 git clone https://github.com/Yuk1-11/HealthShere.git
 cd HealthShere
 npm install
-cp .env.example .env   # Firebase の Web アプリ設定を記入（.env はコミットされません）
-npm run dev            # http://localhost:5173/ → ログイン、/dashboard.html → ダッシュボード
-```
-
-開発サーバーではダッシュボードに「🧪 テストデータ追加」ボタンが出るので、Watch がなくても動作確認できます。
-
-### 2. Firebase
-
-```bash
-npm install -g firebase-tools
 firebase login
-firebase use --add                 # 自分のプロジェクトを選択
+firebase use --add                 # 自分のプロジェクトを選ぶ
 firebase deploy --only firestore   # ルールとインデックス
-firebase deploy --only hosting     # Web を公開する場合（ビルドは自動で実行）
 ```
 
-Firebase コンソールで **Authentication → メール/パスワード** を有効にしてください。
-プランは Spark（無料）のままで大丈夫です。インデックスのデプロイ時に「使っていないインデックスを削除するか」と聞かれたら削除して構いません。
+> [!TIP]
+> Authentication → 設定 で **メール列挙保護** と **パスワードポリシー**（8〜128 文字・大文字・小文字・数字・特殊文字）を有効にしておくと安全です。
 
-### 3. iPhone / Apple Watch
-
-[ios/README.md](ios/README.md) を参照（XcodeGen でプロジェクト生成 → `GoogleService-Info.plist` を配置 → 実機で実行）。
-
-### 4. テスト
+### 2. Web ダッシュボードを動かす
 
 ```bash
-npm test             # 心拍判定・集計・招待コードのテスト
-npm run test:rules   # Firestore ルールのテスト（Java と firebase-tools が必要）
-npm run test:e2e     # E2E テスト（Java と firebase-tools が必要。初回は npx playwright install chromium）
+cp .env.example .env   # Firebase の Web アプリ設定を記入（.env は Git に入りません）
+npm run dev            # http://localhost:5173/
 ```
 
-GitHub に push すると、GitHub Actions（`.github/workflows/ci.yml`）で同じテストとビルドが自動で実行されます。
+開発サーバーではダッシュボードに「🧪 テストデータ追加」ボタンが出るので、Apple Watch がなくても動作を確認できます。
+公開するときは `firebase deploy --only hosting`（ビルドは自動で実行されます）。
 
----
+### 3. iPhone / Apple Watch アプリを入れる
 
-## 👨‍👩‍👧 家族共有の使い方
+```bash
+cd ios
+# project.yml の DEVELOPMENT_TEAM と HS_BUNDLE_ID を自分のものに書き換える
+xcodegen generate
+open HealthShare.xcodeproj
+```
 
-1. 見守られる人がダッシュボードの「招待コードを発行」を押し、表示された 8 文字のコードを伝える（24 時間有効・1 人につき 1 コード）
-2. 見守る人が自分のアカウントでダッシュボードを開き、「家族の心拍を見る」にコードを入力
-3. 見守る人の画面上部「表示中」で相手を選ぶと心拍が見られ、異常値はバナーと通知で届く
+Firebase に iOS アプリを追加して `GoogleService-Info.plist` を `ios/HealthShare/` に置き、iPhone をつないで ▶。Watch アプリも一緒に入ります。
+詳しい手順は [ios/README.md](ios/README.md) を見てください。
 
-iPhone アプリの「家族」タブでも、同じ招待コードで発行・参加・解除ができます。
+> [!NOTE]
+> アカウントの作成とメール確認は Web で行います。iPhone アプリはログインのみです。
 
-共有の解除は、どちらの画面からでもできます。
+### 4. 家族と共有する
 
----
+1. **見守られる人**が「招待コードを発行」を押し、8 文字のコードを相手に伝える（24 時間有効・1 回だけ使える）
+2. **見守る人**が自分のアカウントでログインし、「家族の心拍を見る」にコードを入力する
+3. 以降は見守る人の画面に相手の心拍が表示され、異常値は通知で届く
 
-## 📊 Roadmap
+発行・参加・解除は、Web と iPhone アプリのどちらからでもできます。共有はどちら側からでもすぐに解除できます。
 
-* [x] ⌚ Apple Watch から心拍データを取得
-* [x] 📱 iPhone と Apple Watch の連携（WatchConnectivity）
-* [x] ❤️ HealthKit との連携（バックグラウンド配信）
-* [x] ☁️ Firebase への心拍データ自動送信
-* [x] 📈 Web ダッシュボードのリアルタイムグラフ
-* [x] 🚨 心拍数の異常検知・通知（Web）
-* [x] 👨‍👩‍👧 家族共有機能
-* [x] 🔒 Firebase Security Rules の強化
-* [x] 🧪 単体テスト・ルールテスト
-* [x] 📲 iPhone への異常通知（無料プランで動くローカル通知方式）
-* [x] 👨‍👩‍👧 iPhone アプリでの家族共有
-* [x] 🧹 古いデータの自動削除（90 日）・退会時のデータ削除
-* [x] 🤖 CI（GitHub Actions）・Issue / PR テンプレート
-* [x] 🧪 E2E テスト（Playwright + Firebase Emulator）
-* [x] ⌚ Apple Watch での家族の心拍表示
-* [x] 🎨 Web / iPhone / Apple Watch のデザイン統一（ライト / ダーク対応）
-* [x] 🛡️ 招待コードの使い捨て・サーバー側レート制限・セキュリティヘッダー
-* [x] 📈 iPhone アプリでの履歴グラフ（自分・家族）とパスワード再設定
-* [ ] 🧱 Firebase App Check（不正クライアントの遮断）
+## セキュリティとプライバシー
 
-> ⚠️ HealthShare は医療機器ではありません。異常値の判定は目安です。
+健康情報を扱うため、「**本人と、本人が招待した家族以外は読めない**」ことをサーバー側のルールで保証しています。
 
----
+- メールアドレス確認済みのアカウントだけがデータにアクセスできる
+- 心拍の記録は書き換え不可。削除できるのは本人だけ
+- 招待コードは 24 時間・使い捨て。発行と参加はサーバー側でレート制限
+- ログアウトするとブラウザ内のキャッシュを削除。アプリのログは伏せ字
+- Web には CSP・HSTS などのセキュリティヘッダー。依存パッケージの脆弱性は CI と Dependabot でチェック
 
-## 🤝 Contributing
+詳細は [Docs/security.md](Docs/security.md)、ISO/IEC 27001 の管理策ごとの評価は [Docs/isms-assessment.md](Docs/isms-assessment.md) にあります。
+脆弱性を見つけたときは、公開の Issue ではなく [SECURITY.md](SECURITY.md) の窓口から知らせてください。
 
-HealthShareへの貢献を歓迎します。
+## 無料プランで運用する
 
-1. **Fork**する
-2. **Branch**を作成する
-3. 変更を加える
-4. **Commit**する
-5. **Pull Request**を送信する
+Firebase の **Spark プラン（無料）だけで動く**ように作っています。有料プランが必要な Cloud Functions と FCM は使わず、その役割をアプリとルールで担っています。
 
-バグ報告や機能提案は、GitHub Issuesからお願いします。
+| 本来はサーバーでやること | HealthShare での代わり |
+|---|---|
+| 異常値のプッシュ通知 | iPhone アプリが Firestore を監視してローカル通知 / Web はブラウザ通知 |
+| 入力値の検証・アクセス制御・レート制限 | Firestore Security Rules |
+| 退会時・90 日経過データの削除 | 本人の Web / iPhone アプリが削除 |
 
----
+無料枠の目安は 1 日あたり書き込み 2 万件・読み取り 5 万件・削除 2 万件です。家族数人なら十分ですが、ライブ計測を 1 日中続けると 1 人で約 5,800 件の書き込みになります。
+上限を超えてもその日は止まるだけで、料金はかかりません。
 
-## 📜 License
+> [!NOTE]
+> iPhone の通知は、アプリを使用中かバックグラウンド更新のタイミング（おおむね 15 分以上の間隔）で届きます。アプリを上にスワイプして終了すると届きません。
 
-This project is licensed under the **MIT License**.
+## 開発
 
----
+### テスト
 
-<div align="center">
+```bash
+npm test             # 心拍の判定・集計・招待コード・パスワード条件
+npm run test:rules   # Firestore ルール（不正アクセス・権限外の閲覧・レート制限の迂回など）
+npm run test:e2e     # 登録 → ログイン → 心拍表示 → 家族共有 → ログアウト（初回は npx playwright install chromium）
+```
 
-### Made with ❤️ for Health Monitoring
+`test:rules` と `test:e2e` は Firebase Emulator 上で動くので、本番のデータには触れません。
+Pull Request ごとに GitHub Actions が、これらのテスト・ビルド・脆弱性チェックと、iPhone / Apple Watch アプリのビルドを実行します。
 
-</div>
+### ディレクトリ構成
+
+```text
+HealthShare/
+├── web/                 Web ダッシュボード（Vite + Chart.js）
+│   ├── index.html       ログイン・登録・プロフィール
+│   ├── dashboard.html   ダッシュボード・家族共有
+│   └── src/             heart-rate.js（判定ロジック）・sharing.js（共有）・tokens.css（デザイントークン）など
+├── ios/                 iPhone・Apple Watch アプリ（SwiftUI）
+│   ├── HealthShare/     iPhone アプリ
+│   ├── HealthShareWatch/ Apple Watch アプリ
+│   ├── Shared/          共通の判定ロジック・データ形式・デザイントークン
+│   └── project.yml      XcodeGen の設定（.xcodeproj はここから生成）
+├── firestore.rules      Firestore Security Rules（サーバー側の検証はすべてここ）
+├── tests/               単体テスト・ルールのテスト（Vitest）
+├── e2e/                 E2E テスト（Playwright）
+├── Docs/                設計・データモデル・セキュリティの資料
+└── design/              アプリアイコンの原画
+```
+
+心拍の閾値は `ios/Shared/HeartRateStatus.swift` と `web/src/heart-rate.js`、色は `ios/Shared/Theme.swift` と `web/src/tokens.css` でそろえています。片方を変えたら、もう片方も変えてください。
+
+## うまくいかないとき
+
+| 症状 | 対処 |
+|---|---|
+| Xcode で `Build input file cannot be found` | プロジェクトファイルが古くなっています。`cd ios && xcodegen generate` を実行し、Xcode で Clean Build Folder（⇧⌘K） |
+| Apple Watch で「整合性を検証できませんでした」 | iPhone の 設定 → 一般 → VPNとデバイス管理 → デベロッパApp を「信頼」し、Watch をネットにつないで開き直す |
+| 心拍が届かない | iPhone の 設定 → ヘルスケア → データアクセスとデバイス → HealthShare で心拍数を許可。ロック中は読めないので、ロック解除後にまとめて送られる |
+| 招待・参加・書き込みが拒否される | メールアドレスが未確認か、アプリが古い可能性があります。メールのリンクを開いてから、アプリを入れ直してください |
+| `npm run test:rules` で Java が見つからない | Java 21 以上を入れて PATH を通す（Homebrew なら `export PATH="/opt/homebrew/opt/openjdk/bin:$PATH"`） |
+
+## 今後の予定
+
+- [ ] Firebase App Check（正規のアプリ以外からのアクセスを遮断）
+- [ ] iPhone アプリからの退会
+
+細かな作業は [TODO.md](TODO.md) にあります。
+
+## コントリビュート
+
+Issue と Pull Request を歓迎します。
+
+1. ブランチを作って変更する
+2. `npm test` / `npm run test:rules` / `npm run test:e2e` が通ることを確認する
+3. Pull Request を送る（テンプレートに沿って変更内容と確認方法を書く）
+
+## ライセンス
+
+[MIT License](https://opensource.org/license/mit)
