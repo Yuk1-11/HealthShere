@@ -16,6 +16,7 @@ HealthShare は Firebase の無料プラン（Spark）で動かすため、Cloud
 | それ以外 | 誰も不可 | 誰も不可 |
 
 - 未ログインでは何も読めません。
+- **メールアドレスの確認が済んでいないアカウントは、心拍・招待・共有を一切読み書きできません**（ルールで `email_verified` を確認。自分のプロフィールの作成だけは可）。
 - 絞り込みのない `heartRates` の一覧は取得できないため、全員分のデータを吸い出すことはできません。
 - 共有は一方向です。見せている側が閲覧者の心拍を読めるようにはなりません。
 - 共有を解除すると、その瞬間から相手は心拍を読めなくなります。
@@ -54,6 +55,16 @@ HealthShare は Firebase の無料プラン（Spark）で動かすため、Cloud
 - 削除に時間がかかっても失敗しないよう、認証情報を消す直前にもう一度再認証します。
 - 90 日より古い心拍は 1 日 1 回、最大 2,000 件ずつ削除します。残りがあれば次回に続きを消します。
 
+## 端末に残る情報
+
+- Web はオフラインでも表示できるよう心拍データをブラウザに保存しますが、**ログアウト時に削除**します（共用 PC 対策）。
+- iPhone / Apple Watch アプリのログは `os.Logger` で出力し、ID やエラー内容は既定で伏せ字にしています。
+
+## 依存パッケージ
+
+- CI で `npm audit --omit=dev --audit-level=high` を実行し、既知の脆弱性があれば失敗します。
+- Dependabot（`.github/dependabot.yml`）が毎週、npm と GitHub Actions の更新を確認して PR を作ります。
+
 ## Web（Firebase Hosting）
 
 `firebase.json` で次のヘッダーを付けています。
@@ -67,6 +78,8 @@ HealthShare は Firebase の無料プラン（Spark）で動かすため、Cloud
 
 - `.env`（Web の Firebase 設定）と `ios/HealthShare/GoogleService-Info.plist` は Git に入れません。
   これらの API キーは公開前提の識別子で、アクセス制御は上記のルールが行います。
+
+ISMS（ISO/IEC 27001）の管理策ごとの評価は [isms-assessment.md](isms-assessment.md)、脆弱性の報告窓口は [SECURITY.md](../SECURITY.md)。
 
 ## まだ行っていない対策（必要に応じて）
 

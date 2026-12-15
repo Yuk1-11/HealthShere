@@ -1,8 +1,8 @@
 // ============================================
 // HealthShare 心拍ダッシュボード
 // ============================================
-import { auth, db } from "./firebase.js";
-import { onAuthStateChanged, signOut } from "firebase/auth";
+import { auth, db, signOutAndClearCache } from "./firebase.js";
+import { onAuthStateChanged } from "firebase/auth";
 import {
   collection,
   query,
@@ -181,6 +181,12 @@ window.addEventListener("offline", renderConnection);
 onAuthStateChanged(auth, (user) => {
   teardown();
   state.user = user;
+
+  // メール確認が済んでいないアカウントはルールで拒否されるので、ここでも入れない
+  if (user && !user.emailVerified) {
+    signOutAndClearCache().finally(() => window.location.replace("index.html"));
+    return;
+  }
 
   if (!user) {
     el.authRequired.style.display = "flex";
@@ -834,7 +840,9 @@ const formatDateTime = (d) =>
 // イベント
 // ============================================
 el.logoutBtn.addEventListener("click", async () => {
-  await signOut(auth);
+  el.logoutBtn.disabled = true;
+  teardown();
+  await signOutAndClearCache();
   window.location.href = "index.html";
 });
 

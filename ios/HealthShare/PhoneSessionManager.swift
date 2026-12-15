@@ -42,7 +42,7 @@ final class PhoneSessionManager: NSObject, WCSessionDelegate {
         do {
             try WCSession.default.updateApplicationContext(context)
         } catch {
-            print("applicationContext の送信に失敗:", error)
+            Log.sync.error("applicationContext の送信に失敗: \(String(describing: error))")
         }
     }
 

@@ -98,7 +98,10 @@ Webダッシュボードからリアルタイムで確認・共有できる健�
 * 🔑 パスワード変更・再設定は Firebase Authentication の正式な手順、アカウントの有無を推測させないメッセージ
 * 🧱 Hosting に CSP・HSTS などのセキュリティヘッダー
 * 🧪 ルールのテスト（不正アクセス・権限外の閲覧・レート制限の迂回などを検証）と E2E テスト
-* 詳細: [Docs/security.md](Docs/security.md) / [Docs/data-model.md](Docs/data-model.md)
+* ✉️ メールアドレス確認済みのアカウントだけがデータにアクセスできる（ルールで強制）
+* 🧹 ログアウト時にブラウザ内の心拍キャッシュを削除、iPhone のログは伏せ字
+* 📦 依存パッケージの脆弱性チェック（CI の `npm audit`・Dependabot）
+* 詳細: [Docs/security.md](Docs/security.md) / [ISMS に基づく診断](Docs/isms-assessment.md) / [脆弱性の報告](SECURITY.md) / [Docs/data-model.md](Docs/data-model.md)
 
 ---
 

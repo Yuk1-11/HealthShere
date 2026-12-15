@@ -144,7 +144,7 @@ final class FamilyStore: ObservableObject {
 
     private func applyLatest(ownerId: String, _ snap: QuerySnapshot?, _ error: Error?) {
         if let error {
-            print("心拍の購読エラー:", ownerId, error.localizedDescription)
+            Log.family.error("心拍の購読エラー: \(ownerId, privacy: .private(mask: .hash)) \(error.localizedDescription)")
             return
         }
         guard let doc = snap?.documents.first, let reading = LatestReading(doc),
@@ -305,7 +305,7 @@ final class FamilyStore: ObservableObject {
                 )
             }
         } catch {
-            print("バックグラウンド確認に失敗:", error.localizedDescription)
+            Log.family.error("バックグラウンド確認に失敗: \(error.localizedDescription)")
         }
     }
 }

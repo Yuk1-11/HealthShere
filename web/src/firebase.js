@@ -1,8 +1,10 @@
 // firebase.js
 import { initializeApp } from "firebase/app";
-import { getAuth, connectAuthEmulator } from "firebase/auth";
+import { getAuth, connectAuthEmulator, signOut } from "firebase/auth";
 import {
   initializeFirestore,
+  terminate,
+  clearIndexedDbPersistence,
   persistentLocalCache,
   persistentMultipleTabManager,
   connectFirestoreEmulator
@@ -36,4 +38,20 @@ if (import.meta.env.VITE_USE_EMULATOR === "true") {
   connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
   connectFirestoreEmulator(db, "127.0.0.1", 8080);
   console.info("Firebase Emulator に接続しています");
+}
+
+/**
+ * ログアウトし、ブラウザに保存した心拍データのキャッシュも消す。
+ * 共用のパソコンで、次に使う人に前の人の健康データが残らないようにするため。
+ * 実行後は Firestore が使えなくなるので、呼び出し側でページを移動・再読み込みすること。
+ */
+export async function signOutAndClearCache() {
+  await signOut(auth);
+  try {
+    await terminate(db);
+    await clearIndexedDbPersistence(db);
+  } catch (err) {
+    // 別のタブがまだ開いていると消せないことがある（そのタブを閉じれば次回消える）
+    console.warn("キャッシュを削除できませんでした:", err?.code || err);
+  }
 }

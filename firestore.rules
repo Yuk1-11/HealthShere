@@ -12,9 +12,19 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == uid;
     }
 
+    // メールアドレスの確認が済んだアカウント。
+    // 画面側の確認だけでは API を直接呼ばれると素通りするので、ルールでも必ず確かめる。
+    function verified() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedUser(uid) {
+      return verified() && request.auth.uid == uid;
+    }
+
     // viewer が owner の心拍を見る許可（sharing/{viewer_owner}）を持っているか
     function canView(ownerId) {
-      return signedIn() && exists(
+      return verified() && exists(
         /databases/$(database)/documents/sharing/$(request.auth.uid + "_" + ownerId)
       );
     }
@@ -39,10 +49,10 @@ service cloud.firestore {
     // 作成は本人のみ・値を検証。更新は不可（記録は改ざんさせない）。削除は本人のみ。
     // --------------------------
     match /heartRates/{docId} {
-      allow read: if signedIn()
+      allow read: if verified()
         && (resource.data.userId == request.auth.uid || canView(resource.data.userId));
 
-      allow create: if signedIn()
+      allow create: if verified()
         && request.resource.data.keys().hasAll(['userId', 'heartRate', 'timestamp'])
         && request.resource.data.keys().hasOnly([
              'userId', 'heartRate', 'timestamp', 'source', 'status', 'createdAt', 'deviceId'])
@@ -58,7 +68,7 @@ service cloud.firestore {
             || request.resource.data.status in ['normal', 'warning', 'danger']);
 
       allow update: if false;
-      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+      allow delete: if verified() && resource.data.userId == request.auth.uid;
     }
 
     // --------------------------
@@ -76,12 +86,12 @@ service cloud.firestore {
     }
 
     match /rateLimits/{userId}/actions/{action} {
-      allow read: if isUser(userId);
-      allow create: if isUser(userId)
+      allow read: if isVerifiedUser(userId);
+      allow create: if isVerifiedUser(userId)
         && action in ['invite', 'join']
         && request.resource.data.keys().hasOnly(['at'])
         && request.resource.data.at == request.time;
-      allow update: if isUser(userId)
+      allow update: if isVerifiedUser(userId)
         && request.resource.data.keys().hasOnly(['at'])
         && request.resource.data.at == request.time
         && resource.data.at + duration.value(cooldownSeconds(action), 's') <= request.time;
@@ -95,10 +105,10 @@ service cloud.firestore {
     // 1 回使うと消える（参加と同じバッチで削除することをルールで強制）。
     // --------------------------
     match /invites/{code} {
-      allow get: if signedIn();
-      allow list: if signedIn() && resource.data.ownerId == request.auth.uid;
+      allow get: if verified();
+      allow list: if verified() && resource.data.ownerId == request.auth.uid;
 
-      allow create: if signedIn()
+      allow create: if verified()
         && code.matches('^[A-HJ-NP-Z2-9]{8}$')
         && request.resource.data.keys().hasOnly(['ownerId', 'ownerName', 'createdAt', 'expiresAt'])
         && request.resource.data.ownerId == request.auth.uid
@@ -113,7 +123,7 @@ service cloud.firestore {
       allow update: if false;
 
       // 発行者は取り消せる。参加者は、このコードで共有を作る同じバッチの中でだけ消せる。
-      allow delete: if signedIn() && (
+      allow delete: if verified() && (
         resource.data.ownerId == request.auth.uid
         || (existsAfter(/databases/$(database)/documents/sharing/$(request.auth.uid + "_" + resource.data.ownerId))
             && getAfter(/databases/$(database)/documents/sharing/$(request.auth.uid + "_" + resource.data.ownerId)).data.inviteCode == code)
@@ -126,11 +136,11 @@ service cloud.firestore {
     // --------------------------
     match /sharing/{shareId} {
       // 自分が閲覧者のドキュメントは、まだ無くても「あるかどうか」を確認できる
-      allow get: if signedIn() && shareId.split('_')[0] == request.auth.uid;
-      allow read, delete: if signedIn()
+      allow get: if verified() && shareId.split('_')[0] == request.auth.uid;
+      allow read, delete: if verified()
         && (resource.data.ownerId == request.auth.uid || resource.data.viewerId == request.auth.uid);
 
-      allow create: if signedIn()
+      allow create: if verified()
         && request.resource.data.keys().hasOnly([
              'ownerId', 'ownerName', 'viewerId', 'viewerName', 'inviteCode', 'createdAt'])
         && request.resource.data.viewerId == request.auth.uid

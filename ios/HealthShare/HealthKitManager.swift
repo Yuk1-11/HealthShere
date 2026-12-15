@@ -51,7 +51,7 @@ final class HealthKitManager {
         observer = query
         store.execute(query)
         store.enableBackgroundDelivery(for: heartRateType, frequency: .immediate) { _, error in
-            if let error { print("バックグラウンド配信の有効化に失敗:", error) }
+            if let error { Log.health.error("バックグラウンド配信の有効化に失敗: \(String(describing: error))") }
         }
     }
 
@@ -83,7 +83,7 @@ final class HealthKitManager {
                 self.queue.async {
                     defer { self.isFetching = false }
                     if let error {
-                        print("HealthKit 取得エラー:", error)
+                        Log.health.error("HealthKit 取得エラー: \(String(describing: error))")
                         completion([])
                         return
                     }

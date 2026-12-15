@@ -49,7 +49,7 @@ enum FirebaseBootstrap {
     static func configure() {
         guard !isConfigured else { return }
         guard Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil else {
-            print("⚠️ GoogleService-Info.plist が見つかりません。ios/README.md を参照してください。")
+            Log.app.fault("GoogleService-Info.plist が見つかりません。ios/README.md を参照してください。")
             return
         }
         FirebaseApp.configure()
