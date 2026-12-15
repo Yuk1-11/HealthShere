@@ -1,4 +1,4 @@
-import { auth, db } from "./firebase.js";
+import { auth, db, signOutAndClearCache } from "./firebase.js";
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
@@ -513,8 +513,10 @@ async function handleResetPassword() {
 
 async function handleLogout() {
   try {
-    await signOut(auth);
+    await signOutAndClearCache();
     showToast("ログアウトしました。", 'success');
+    // キャッシュ削除後は Firestore を作り直す必要があるので再読み込みする
+    setTimeout(() => window.location.reload(), 600);
   } catch (error) {
     showToast(`ログアウト失敗：${error.message}`, 'error');
   }

@@ -71,7 +71,7 @@ final class WorkoutManager: NSObject, ObservableObject {
         do {
             try await builder.endCollection(at: Date())
         } catch {
-            print("endCollection エラー:", error)
+            Log.health.error("endCollection エラー: \(String(describing: error))")
         }
         builder.discardWorkout()
         self.builder = nil

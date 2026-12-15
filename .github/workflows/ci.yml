@@ -5,12 +5,18 @@ on:
     branches: [main]
   pull_request:
 
+# 最小権限: CI はコードを読むだけ（書き込み・シークレットは不要）
+permissions:
+  contents: read
+
 jobs:
   web:
     name: テスト・ビルド・ルールテスト
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -20,6 +26,8 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: npm ci
+      - name: 依存パッケージの脆弱性チェック（本番で使うもの・high 以上で失敗）
+        run: npm audit --omit=dev --audit-level=high
       - run: npm test
       - run: npm run build
       - name: Firestore ルールのテスト（Emulator）
@@ -43,6 +51,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: XcodeGen をインストール
         run: brew install xcodegen
       - name: Xcode プロジェクトを生成

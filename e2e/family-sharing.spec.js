@@ -154,3 +154,20 @@ test("期間の切り替えは再読み込み後も保たれる", async ({ page,
   await page.context().setOffline(false);
   await expect(page.locator("#connStatus")).toHaveAttribute("data-state", "online");
 });
+
+test("ログアウトすると、ブラウザに保存した心拍データのキャッシュも消える", async ({ page, request }) => {
+  const carol = { email: uniqueEmail("carol"), name: "キャロル" };
+  await register(page, request, carol);
+  await login(page, carol.email);
+  await page.locator("#testDataBtn").click();
+  await expect(page.locator("#currentHeartRate")).toHaveText(/^\d{2,3}$/);
+
+  const firestoreDbs = () => page.evaluate(async () =>
+    (await indexedDB.databases()).map((d) => d.name).filter((n) => n?.startsWith("firestore/")));
+  // ログイン中は Firestore のキャッシュがある
+  await expect.poll(async () => (await firestoreDbs()).some((n) => n.endsWith("/main"))).toBe(true);
+
+  await page.locator("#logoutBtn").click();
+  await page.waitForURL(/index\.html/);
+  await expect.poll(async () => (await firestoreDbs()).filter((n) => n.endsWith("/main"))).toEqual([]);
+});

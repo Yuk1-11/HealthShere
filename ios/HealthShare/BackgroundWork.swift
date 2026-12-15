@@ -35,9 +35,9 @@ enum RetentionCleaner {
                 if snap.documents.count < batchSize { break }
             }
             UserDefaults.standard.set(Date(), forKey: key)
-            if deleted > 0 { print("\(retentionDays)日より古い心拍データを \(deleted) 件削除しました") }
+            if deleted > 0 { Log.sync.info("\(retentionDays, privacy: .public)日より古い心拍データを \(deleted, privacy: .public) 件削除しました") }
         } catch {
-            print("古い心拍データの削除に失敗:", error.localizedDescription)
+            Log.sync.error("古い心拍データの削除に失敗: \(error.localizedDescription)")
         }
     }
 }
@@ -68,7 +68,7 @@ enum BackgroundRefresh {
             try BGTaskScheduler.shared.submit(request)
         } catch {
             // シミュレーターでは常に失敗する
-            print("バックグラウンド更新の予約に失敗:", error.localizedDescription)
+            Log.app.error("バックグラウンド更新の予約に失敗: \(error.localizedDescription)")
         }
     }
 

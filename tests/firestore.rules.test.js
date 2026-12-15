@@ -24,7 +24,10 @@ beforeAll(async () => {
 afterAll(() => env?.cleanup());
 beforeEach(() => env.clearFirestore());
 
-const as = (uid) => env.authenticatedContext(uid).firestore();
+// アプリと同じく、メール確認済みのアカウントとしてアクセスする
+const as = (uid) => env.authenticatedContext(uid, { email_verified: true }).firestore();
+// メール確認がまだのアカウント
+const unverified = (uid) => env.authenticatedContext(uid, { email_verified: false }).firestore();
 const anon = () => env.unauthenticatedContext().firestore();
 const reading = (userId, bpm = 72, extra = {}) => ({
   userId, heartRate: bpm, timestamp: Timestamp.now(), source: "healthkit", ...extra
@@ -218,6 +221,40 @@ describe("invites / sharing", () => {
     await assertSucceeds(getDoc(doc(as("bob"), "heartRates/r1")));
     await assertSucceeds(deleteDoc(doc(as("alice"), "sharing/bob_alice")));
     await assertFails(getDoc(doc(as("bob"), "heartRates/r1")));
+  });
+});
+
+describe("メール確認が済んでいないアカウント", () => {
+  it("心拍・招待・共有・実行時刻のどれも読み書きできない", async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, "heartRates/r1"), reading("alice"));
+      await setDoc(doc(db, "invites/AB3D5F7H"), {
+        ownerId: "alice", ownerName: "Alice", expiresAt: Timestamp.fromMillis(Date.now() + HOUR)
+      });
+      await setDoc(doc(db, "sharing/mallory_alice"), { ownerId: "alice", viewerId: "mallory" });
+    });
+    const db = unverified("mallory");
+    await assertFails(setDoc(doc(db, "heartRates/m1"), reading("mallory")));
+    await assertFails(getDoc(doc(db, "heartRates/r1")));
+    await assertFails(getDoc(doc(db, "invites/AB3D5F7H")));
+    await assertFails(getDoc(doc(db, "sharing/mallory_alice")));
+    await assertFails(setDoc(doc(db, "rateLimits/mallory/actions/invite"), { at: serverTimestamp() }));
+    const b = writeBatch(db);
+    b.set(doc(db, "invites/MA11ORY2"), {
+      ownerId: "mallory", ownerName: "M", createdAt: serverTimestamp(),
+      expiresAt: Timestamp.fromMillis(Date.now() + HOUR)
+    });
+    b.set(doc(db, "rateLimits/mallory/actions/invite"), { at: serverTimestamp() });
+    await assertFails(b.commit());
+  });
+
+  it("メール確認の情報が無いトークンも拒否する", async () => {
+    await assertFails(setDoc(doc(env.authenticatedContext("eve").firestore(), "heartRates/e1"), reading("eve")));
+  });
+
+  it("自分のプロフィールだけは確認前でも作れる（登録直後に作成するため）", async () => {
+    await assertSucceeds(setDoc(doc(unverified("mallory"), "users/mallory"), { name: "M", email: "m@example.com" }));
+    await assertFails(getDoc(doc(unverified("mallory"), "users/alice")));
   });
 });
 
