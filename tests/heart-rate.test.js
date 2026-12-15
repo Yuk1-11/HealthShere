@@ -5,7 +5,6 @@ import {
   filterByRange,
   computeStats,
   isStale,
-  shouldAlert,
   toCsv,
   generateInviteCode,
   normalizeInviteCode,
@@ -81,16 +80,6 @@ describe("isStale", () => {
     expect(isStale({ at: at("2026-01-01T23:45:00Z") }, now)).toBe(false);
     expect(isStale({ at: at("2026-01-01T23:29:00Z") }, now)).toBe(true);
     expect(isStale(undefined, now)).toBe(true);
-  });
-});
-
-describe("shouldAlert", () => {
-  it("異常値の新しい読み取りだけ通知する", () => {
-    expect(shouldAlert({ id: "1", bpm: 72 }, null)).toBeNull();
-    expect(shouldAlert({ id: "2", bpm: 160 }, null).key).toBe("danger");
-    expect(shouldAlert({ id: "2", bpm: 160 }, "2")).toBeNull();
-    expect(shouldAlert({ id: "3", bpm: 45 }, "2").key).toBe("warning");
-    expect(shouldAlert(undefined, null)).toBeNull();
   });
 });
 

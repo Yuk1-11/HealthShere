@@ -47,7 +47,15 @@ service cloud.firestore {
     // --------------------------
     // heartRates: 心拍データ
     // 作成は本人のみ・値を検証。更新は不可（記録は改ざんさせない）。削除は本人のみ。
+    //
+    // 大量書き込み対策: ドキュメント ID は「ユーザー ID_分の通し番号」でなければならない
+    // （分の通し番号 = floor(timestamp のミリ秒 / 60000)）。同じ ID は二度作れない（update 不可）ので、
+    // 1 人あたり 1 分に 1 件しか書けない。過去の時刻も 8 日前までに限るので、1 日に書ける件数に上限がある。
     // --------------------------
+    function minuteDocId(data) {
+      return request.auth.uid + "_" + string(int(math.floor(data.timestamp.toMillis() / 60000)));
+    }
+
     match /heartRates/{docId} {
       allow read: if verified()
         && (resource.data.userId == request.auth.uid || canView(resource.data.userId));
@@ -55,13 +63,17 @@ service cloud.firestore {
       allow create: if verified()
         && request.resource.data.keys().hasAll(['userId', 'heartRate', 'timestamp'])
         && request.resource.data.keys().hasOnly([
-             'userId', 'heartRate', 'timestamp', 'source', 'status', 'createdAt', 'deviceId'])
+             'userId', 'heartRate', 'timestamp', 'source', 'status', 'createdAt', 'deviceId', 'motionContext'])
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.heartRate is number
         && request.resource.data.heartRate >= 20
         && request.resource.data.heartRate <= 250
         && request.resource.data.timestamp is timestamp
         && request.resource.data.timestamp <= request.time + duration.value(5, 'm')
+        && request.resource.data.timestamp >= request.time - duration.value(8, 'd')
+        && docId == minuteDocId(request.resource.data)
+        && (!('motionContext' in request.resource.data)
+            || request.resource.data.motionContext in ['sedentary', 'active'])
         && (!('source' in request.resource.data)
             || request.resource.data.source in ['apple_watch', 'apple_watch_live', 'healthkit', 'iphone', 'manual'])
         && (!('status' in request.resource.data)

@@ -55,6 +55,12 @@ jobs:
           persist-credentials: false
       - name: XcodeGen をインストール
         run: brew install xcodegen
+      - name: 異常判定・間引きのテスト（Web と共通のケース）
+        run: |
+          mkdir -p .build
+          swiftc -o .build/hs-swift-tests ios/Shared/HeartRateStatus.swift ios/Shared/HeartRateAlertPolicy.swift \
+            ios/Shared/HeartRateSampling.swift tests/swift/main.swift
+          .build/hs-swift-tests tests/fixtures/alert-policy-cases.json
       - name: Xcode プロジェクトを生成
         working-directory: ios
         run: xcodegen generate

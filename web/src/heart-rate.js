@@ -51,7 +51,8 @@ export function normalizeReadings(docs) {
       id: d.id,
       bpm: Number(d.heartRate),
       at: toDate(d.timestamp),
-      source: d.source || "unknown"
+      source: d.source || "unknown",
+      motion: d.motionContext
     }))
     .filter((r) => r.at && Number.isFinite(r.bpm))
     .sort((a, b) => a.at - b.at);
@@ -87,15 +88,11 @@ export function isStale(latest, now = new Date(), staleAfterMs = STALE_AFTER_MS)
 }
 
 /**
- * 新しく危険/注意の値が届いたかを判定する。
- * 同じ読み取りで何度も通知しないよう、最後に通知した読み取り ID を渡す。
+ * 心拍のドキュメント ID（UID_分の通し番号）。firestore.rules と iOS アプリの HeartRateSampling と同じ規則。
+ * 同じ ID は二度作れないので、1 人 1 分に 1 件までになる。
  */
-export function shouldAlert(latest, lastAlertedId) {
-  if (!latest) return null;
-  const status = getHeartRateStatus(latest.bpm);
-  if (status.key !== "danger" && status.key !== "warning") return null;
-  if (latest.id === lastAlertedId) return null;
-  return status;
+export function heartRateDocId(uid, millis) {
+  return `${uid}_${Math.floor(millis / 60000)}`;
 }
 
 /** CSV 文字列を作る（Excel で文字化けしないよう BOM 付き） */

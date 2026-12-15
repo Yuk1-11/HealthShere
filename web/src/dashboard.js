@@ -24,12 +24,12 @@ import {
   filterByRange,
   computeStats,
   isStale,
-  shouldAlert,
   toCsv,
   formatRelativeTime,
   retryDelayMs,
   isPermanentError,
-  formatInviteCodeInput
+  formatInviteCodeInput,
+  heartRateDocId
 } from "./heart-rate.js";
 import {
   createInvite,
@@ -41,9 +41,12 @@ import {
   removeSharing
 } from "./sharing.js";
 import { purgeOldReadingsDaily } from "./data-cleanup.js";
+import { assessHeartRate, decideNotification, alertMessage } from "./alert-policy.js";
 
-/** 起動直後に古い異常値で通知しないよう、この時間より新しい値だけ通知する */
-const ALERT_FRESHNESS_MS = 10 * 60 * 1000;
+/** 異常判定に使う直近の記録の件数（1 人 1 分 1 件なので、30 分ぶんより少し多め） */
+const RECENT_LIMIT = 40;
+/** 通知した状態（再読み込みで同じ異常を何度も通知しないよう、タブの間だけ保存） */
+const ALERT_STATE_KEY = "healthshare.alertState";
 const MAX_READINGS = 3000;
 const HISTORY_ROWS = 50;
 const RANGE_STORAGE_KEY = "healthshare.range";
@@ -62,7 +65,7 @@ const state = {
   stopReadings: null,
   unsubShare: [],
   latestWatchers: new Map(), // uid -> stop()
-  lastAlerted: new Map(),   // uid -> reading id
+  alertState: loadAlertState(), // uid -> { level, readingId, notifiedAt }
   chart: null,
   conn: { fromCache: true, retrying: false }
 };
@@ -551,15 +554,17 @@ function watchLatest(uid) {
       collection(db, "heartRates"),
       where("userId", "==", uid),
       orderBy("timestamp", "desc"),
-      limit(1)
+      limit(RECENT_LIMIT)
     ),
     (snap) => {
-      const [latest] = normalizeReadings(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      // まとめて届いた記録の途中にある異常も判定できるよう、最新 1 件ではなく直近の記録を見る
+      const recent = normalizeReadings(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      const latest = recent[recent.length - 1];
       if (latest) state.latest.set(uid, latest);
       else state.latest.delete(uid);
       renderPeople();
       if (uid === state.targetUid) render();
-      maybeAlert(uid, latest);
+      maybeAlert(uid, recent);
     },
     {
       label: `最新値の監視（${uid}）`,
@@ -575,16 +580,35 @@ function unwatchLatest(uid) {
   state.latest.delete(uid);
 }
 
-function maybeAlert(uid, latest) {
-  if (!latest || Date.now() - latest.at.getTime() > ALERT_FRESHNESS_MS) return;
-  const status = shouldAlert(latest, state.lastAlerted.get(uid));
-  if (!status) return;
-  state.lastAlerted.set(uid, latest.id);
+/**
+ * 直近の記録から異常を判定して知らせる（alert-policy.js。iOS アプリと同じ規則）。
+ * 危険はすぐ・注意は続いたときだけ。悪化したらすぐ、続くときは 30 分おき、正常に戻ったらそれも知らせる。
+ */
+function maybeAlert(uid, recent) {
+  const assessment = assessHeartRate(recent);
+  const decision = decideNotification(assessment, state.alertState.get(uid) ?? null);
+  if (decision.state) state.alertState.set(uid, decision.state);
+  saveAlertState();
+  if (!decision.notify) return;
 
-  const who = uid === state.user?.uid ? "あなた" : (state.people.get(uid) || "共有相手");
-  const message = `${status.label}: ${who}の心拍数が ${latest.bpm} bpm です（${formatTime(latest.at)}）`;
-  showBanner(message, status.key);
-  notify(`HealthShare ${status.label}`, message);
+  const who = uid === state.user?.uid ? "あなた" : `${state.people.get(uid) || "共有相手"}さん`;
+  const { title, body } = alertMessage(decision.kind, assessment, who);
+  showBanner(body, decision.kind === "recovered" ? "normal" : assessment.level);
+  notify(title, body, { tag: `alert-${uid}`, requireInteraction: assessment.level === "danger" && decision.kind !== "recovered" });
+}
+
+function loadAlertState() {
+  try {
+    return new Map(Object.entries(JSON.parse(sessionStorage.getItem(ALERT_STATE_KEY) || "{}")));
+  } catch {
+    return new Map();
+  }
+}
+
+function saveAlertState() {
+  try {
+    sessionStorage.setItem(ALERT_STATE_KEY, JSON.stringify(Object.fromEntries(state.alertState)));
+  } catch { /* 保存できなくても通知は動く */ }
 }
 
 // ============================================
@@ -608,10 +632,11 @@ function showToast(message) {
   toastTimer = setTimeout(() => { el.toast.hidden = true; }, 2500);
 }
 
-function notify(title, body) {
+function notify(title, body, { tag = "healthshare-alert", requireInteraction = false } = {}) {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   try {
-    new Notification(title, { body, tag: "healthshare-alert" });
+    // 同じ人の通知は tag で置き換え。危険は閉じるまで残す
+    new Notification(title, { body, tag, renotify: true, requireInteraction });
   } catch {
     // 一部のモバイルブラウザは Service Worker 経由でしか通知できない
   }
@@ -807,10 +832,12 @@ async function addTestData(count = 48) {
   const now = Date.now();
   for (let i = 0; i < count; i++) {
     const bpm = Math.round(65 + 12 * Math.sin(i / 6) + Math.random() * 8);
-    batch.set(doc(collection(db, "heartRates")), {
+    const ms = now - i * 5 * 60 * 1000;
+    // ID は「UID_分の通し番号」（ルールで強制。1 人 1 分に 1 件まで）
+    batch.set(doc(db, "heartRates", heartRateDocId(state.user.uid, ms)), {
       userId: state.user.uid,
       heartRate: bpm,
-      timestamp: Timestamp.fromMillis(now - i * 5 * 60 * 1000),
+      timestamp: Timestamp.fromMillis(ms),
       source: "manual",
       status: getHeartRateStatus(bpm).key,
       createdAt: serverTimestamp()
@@ -842,6 +869,9 @@ const formatDateTime = (d) =>
 el.logoutBtn.addEventListener("click", async () => {
   el.logoutBtn.disabled = true;
   teardown();
+  // 通知した状態も消す（次に別のアカウントでログインしたときに持ち越さない）
+  state.alertState.clear();
+  try { sessionStorage.removeItem(ALERT_STATE_KEY); } catch { /* 無視 */ }
   await signOutAndClearCache();
   window.location.href = "index.html";
 });

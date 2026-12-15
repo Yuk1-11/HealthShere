@@ -65,6 +65,8 @@ targets:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
         com.apple.developer.healthkit.background-delivery: true
+        # 危険の通知を集中モード中でも届ける（即時通知）
+        com.apple.developer.usernotifications.time-sensitive: true
 
   HealthShareWatch:
     type: application

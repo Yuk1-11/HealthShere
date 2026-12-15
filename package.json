@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:rules": "firebase emulators:exec --project demo-healthshare --only firestore \"vitest run tests/firestore.rules.test.js\"",
-    "test:e2e": "firebase emulators:exec --project demo-healthshare --only auth,firestore \"playwright test\""
+    "test:e2e": "firebase emulators:exec --project demo-healthshare --only auth,firestore \"playwright test\"",
+    "test:swift": "mkdir -p .build && swiftc -o .build/hs-swift-tests ios/Shared/HeartRateStatus.swift ios/Shared/HeartRateAlertPolicy.swift ios/Shared/HeartRateSampling.swift tests/swift/main.swift && .build/hs-swift-tests tests/fixtures/alert-policy-cases.json"
   },
   "dependencies": {
     "chart.js": "^4.6.3",
