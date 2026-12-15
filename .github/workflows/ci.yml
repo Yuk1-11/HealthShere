@@ -36,3 +36,33 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 7
+
+  ios:
+    name: iPhone / Apple Watch アプリのビルド
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: XcodeGen をインストール
+        run: brew install xcodegen
+      - name: Xcode プロジェクトを生成
+        working-directory: ios
+        run: xcodegen generate
+      - name: Swift パッケージ（Firebase）をキャッシュ
+        uses: actions/cache@v4
+        with:
+          path: ios/build/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('ios/project.yml') }}
+      # GoogleService-Info.plist はリポジトリに無いが、ビルドは通る（実行時に設定画面が出るだけ）
+      - name: シミュレータ向けにビルド（iPhone アプリ + 埋め込みの Watch アプリ）
+        working-directory: ios
+        run: |
+          xcodebuild build \
+            -project HealthShare.xcodeproj \
+            -scheme HealthShare \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            -clonedSourcePackagesDirPath build/SourcePackages \
+            CODE_SIGNING_ALLOWED=NO \
+            | tail -50
+          test "${PIPESTATUS[0]}" -eq 0
