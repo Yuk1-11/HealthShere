@@ -39,7 +39,7 @@
 
 ```bash
 npm ci
-export PATH="/opt/homebrew/opt/openjdk/bin:$PATH"   # Java 21 以上
+export PATH="/opt/homebrew/opt/openjdk/bin:$PATH"   # Java 25 以上
 npm run test:rules        # Emulator 上でルールを試す
 npm run test:e2e          # Emulator 上で画面ごと試す
 firebase emulators:start --project demo-healthshare --only auth,firestore   # 手で試す場合

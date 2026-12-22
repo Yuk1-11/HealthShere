@@ -43,7 +43,8 @@ final class AlertNotifier: NSObject, ObservableObject, UNUserNotificationCenterD
     /// - 危険はすぐ、注意は 10 分以上か 3 回以上続いたときだけ通知
     /// - 悪化したらすぐ、同じ状態が続くときは 30 分おきに再通知
     /// - 正常に戻ったら、そのことも知らせる
-    /// - 危険の通知は「即時通知（Time Sensitive）」で、集中モード中でも届く
+    /// - 危険の通知は「即時通知（Time Sensitive）」を指定する。ただし有料の Apple Developer Program の
+    ///   権限（project.yml）がないビルドでは通常の通知として扱われ、集中モード中は届かないことがある
     func evaluate(ownerId: String, name: String, readings: [HeartRateAlertPolicy.Reading], now: Date = Date()) {
         let assessment = HeartRateAlertPolicy.assess(readings, now: now)
         var states = loadStates()

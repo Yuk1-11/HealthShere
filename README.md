@@ -77,7 +77,7 @@ flowchart LR
 | すべて | Firebase プロジェクト（無料の Spark プランで可）、[Firebase CLI](https://firebase.google.com/docs/cli)（`npm i -g firebase-tools`） |
 | Web | Node.js 22 以上 |
 | iPhone / Apple Watch | Mac、Xcode、[XcodeGen](https://github.com/yonaskolb/XcodeGen)（`brew install xcodegen`）、Apple Developer アカウント、iPhone と Apple Watch の実機 |
-| テスト | Java 21 以上（Firebase Emulator 用） |
+| テスト | Java 25 以上（Firebase Emulator 用） |
 
 ### 1. Firebase を用意する
 
@@ -172,7 +172,8 @@ Firebase の **Spark プラン（無料）だけで動く**ように作ってい
 - 計測エラーとみられる値（25 未満・230 超）と、正常な値に挟まれた 1 回だけの危険値は使いません。
 - ヘルスケアが「運動中」と記録した高い心拍は、注意としては通知しません（危険は通知します）。
 - 悪化したら（注意 → 危険）すぐ、同じ状態が続くときは 30 分おきに再通知し、正常に戻ったらそれも知らせます。
-- iPhone の危険の通知は「即時通知」で、集中モード中でも届きます。
+- iPhone の通知は、集中モード中は届かないことがあります（iPhone の集中モードの設定で HealthShare を許可すると届きます）。
+  有料の Apple Developer Program に加入している場合は、`ios/project.yml` の即時通知の権限を有効にすると、危険の通知が集中モード中でも届くようになります。
 
 > [!NOTE]
 > iPhone の通知は、アプリを使用中か、iOS がアプリをバックグラウンドで起こしたとき（バックグラウンド更新や、自分の心拍の同期のついで）に届きます。アプリを上にスワイプして終了すると届きません。
@@ -221,7 +222,7 @@ HealthShare/
 | Apple Watch で「整合性を検証できませんでした」 | iPhone の 設定 → 一般 → VPNとデバイス管理 → デベロッパApp を「信頼」し、Watch をネットにつないで開き直す |
 | 心拍が届かない | iPhone の 設定 → ヘルスケア → データアクセスとデバイス → HealthShare で心拍数を許可。ロック中は読めないので、ロック解除後にまとめて送られる |
 | 招待・参加・書き込みが拒否される | メールアドレスが未確認か、アプリが古い可能性があります。メールのリンクを開いてから、アプリを入れ直してください |
-| `npm run test:rules` で Java が見つからない | Java 21 以上を入れて PATH を通す（Homebrew なら `export PATH="/opt/homebrew/opt/openjdk/bin:$PATH"`） |
+| `npm run test:rules` で Java が見つからない | Java 25 以上を入れて PATH を通す（Homebrew なら `export PATH="/opt/homebrew/opt/openjdk/bin:$PATH"`） |
 
 ## 今後の予定
 
