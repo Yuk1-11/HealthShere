@@ -24,18 +24,18 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
       - run: npm ci
       - name: 依存パッケージの脆弱性チェック（本番で使うもの・high 以上で失敗）
         run: npm audit --omit=dev --audit-level=high
       - run: npm test
       - run: npm run build
       - name: Firestore ルールのテスト（Emulator）
-        run: npx -y firebase-tools@latest emulators:exec --project demo-healthshare --only firestore "npx vitest run tests/firestore.rules.test.js"
+        run: npx -y firebase-tools@16 emulators:exec --project demo-healthshare --only firestore "npx vitest run tests/firestore.rules.test.js"
       - name: Playwright のブラウザをインストール
         run: npx playwright install --with-deps chromium
       - name: E2E テスト（Playwright + Emulator）
-        run: npx -y firebase-tools@latest emulators:exec --project demo-healthshare --only auth,firestore "npx playwright test"
+        run: npx -y firebase-tools@16 emulators:exec --project demo-healthshare --only auth,firestore "npx playwright test"
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
