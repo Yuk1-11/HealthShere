@@ -65,8 +65,9 @@ targets:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
         com.apple.developer.healthkit.background-delivery: true
-        # 危険の通知を集中モード中でも届ける（即時通知）
-        com.apple.developer.usernotifications.time-sensitive: true
+        # 即時通知（集中モード中でも危険の通知を届ける）は有料の Apple Developer Program が必要。
+        # 無料の Personal Team で有効にすると署名できなくなるので、加入している場合だけ次の行を有効にする。
+        # com.apple.developer.usernotifications.time-sensitive: true
 
   HealthShareWatch:
     type: application
