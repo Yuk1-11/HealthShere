@@ -14,7 +14,7 @@
     "test:swift": "mkdir -p .build && swiftc -o .build/hs-swift-tests ios/Shared/HeartRateStatus.swift ios/Shared/HeartRateAlertPolicy.swift ios/Shared/HeartRateSampling.swift tests/swift/main.swift && .build/hs-swift-tests tests/fixtures/alert-policy-cases.json"
   },
   "dependencies": {
-    "chart.js": "^4.6.3",
+    "chart.js": "^4.6.4",
     "firebase": "^13.5.1"
   },
   "devDependencies": {
